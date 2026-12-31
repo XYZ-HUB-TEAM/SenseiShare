@@ -808,12 +808,18 @@ private fun HistoryItemCard(
                         .border(0.75.dp, Color(0x1EFFFFFF), RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = iconForFile(rec.mimeType, rec.fileName),
-                        contentDescription = null,
-                        tint = SenseiColors.Titanium,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    com.senseishare.app.ui.components.MediaThumbnail(
+                        uriString = rec.localUriString,
+                        mimeType = rec.mimeType,
+                        fileName = rec.fileName
+                    ) {
+                        Icon(
+                            imageVector = iconForFile(rec.mimeType, rec.fileName),
+                            contentDescription = null,
+                            tint = SenseiColors.Titanium,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier

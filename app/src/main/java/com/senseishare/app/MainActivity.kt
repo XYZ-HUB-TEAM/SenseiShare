@@ -57,6 +57,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.senseishare.app.data.AppExtractor
 import com.senseishare.app.data.FormatUtils
 import com.senseishare.app.data.SenseiStore
 import com.senseishare.app.model.AppSettings
@@ -67,6 +68,7 @@ import com.senseishare.app.model.TransferHistoryRecord
 import com.senseishare.app.network.HybridShareManager
 import com.senseishare.app.theme.SenseiColors
 import com.senseishare.app.theme.SenseiShareTheme
+import com.senseishare.app.ui.components.AppPickerSheet
 import com.senseishare.app.ui.components.IncomingRequestSheet
 import com.senseishare.app.ui.components.SenseiFloatingDock
 import com.senseishare.app.ui.components.TransferProgressOverlay
@@ -148,6 +150,7 @@ private fun SenseiShareRoot(
     var splashExitProgress by remember { mutableFloatStateOf(0f) }
     var selectedTab by remember { mutableStateOf(AppTab.HOME) }
     var showSettings by remember { mutableStateOf(false) }
+    var showAppPicker by remember { mutableStateOf(false) }
     var scannerResetKey by remember { mutableIntStateOf(0) }
 
     var settings by remember { mutableStateOf(store.loadSettings()) }
@@ -449,6 +452,7 @@ private fun SenseiShareRoot(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                             )
                         },
+                        onPickApps = { showAppPicker = true },
                         onRemoveFile = { item ->
                             queuedFiles.remove(item)
                             engine.updateSharedQueue(queuedFiles.toList())
@@ -634,11 +638,42 @@ private fun SenseiShareRoot(
                     settings = updated
                     store.saveSettings(updated)
                 },
+                onShareSelfApp = {
+                    val selfApk = AppExtractor.getSelfApkItem(context)
+                    if (selfApk != null) {
+                        if (queuedFiles.none { it.uriString == selfApk.uriString }) {
+                            queuedFiles.add(0, selfApk)
+                        }
+                        engine.startDiscoveryAndServer(queuedFiles.toList())
+                        selectedTab = AppTab.SEND
+                        Toast.makeText(context, "Sensei Share APK ready to send!", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, "Could not locate app APK", Toast.LENGTH_SHORT).show()
+                    }
+                },
                 onReplaySplash = {
                     splashExitProgress = 0f
                     showSplash = true
                 },
                 onDismiss = { showSettings = false }
+            )
+
+            AppPickerSheet(
+                visible = showAppPicker,
+                onAddApps = { apps ->
+                    var added = 0
+                    apps.forEach { item ->
+                        if (queuedFiles.none { it.uriString == item.uriString }) {
+                            queuedFiles.add(item)
+                            added++
+                        }
+                    }
+                    if (added > 0) {
+                        engine.updateSharedQueue(queuedFiles.toList())
+                        Toast.makeText(context, "Added $added app${if (added == 1) "" else "s"}", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onDismiss = { showAppPicker = false }
             )
         }
 

@@ -198,6 +198,35 @@ class HybridShareManager(
         isCancelledCheck = { transferCancelled }
     )
 
+    init {
+        TransferForegroundService.onCancelAction = { cancelActiveTransfer() }
+        scope.launch {
+            var prevStatus: TransferStatus? = null
+            _activeTransfer.collect { progress ->
+                when (progress?.status) {
+                    null -> {
+                        if (prevStatus == TransferStatus.ACTIVE || prevStatus == TransferStatus.CONNECTING) {
+                            TransferForegroundService.stop(context)
+                        }
+                    }
+                    TransferStatus.CONNECTING, TransferStatus.ACTIVE -> {
+                        TransferForegroundService.startOrUpdate(
+                            context = context,
+                            progress = progress,
+                            force = prevStatus != progress.status
+                        )
+                    }
+                    TransferStatus.COMPLETED, TransferStatus.FAILED, TransferStatus.CANCELLED -> {
+                        if (prevStatus != progress.status && (prevStatus == TransferStatus.ACTIVE || prevStatus == TransferStatus.CONNECTING)) {
+                            TransferForegroundService.finish(context, progress)
+                        }
+                    }
+                }
+                prevStatus = progress?.status
+            }
+        }
+    }
+
     fun refreshNetworkState() {
         val wifiUp = NetworkUtils.isConnectedToWifi(context)
         val staIp = NetworkUtils.getActiveWifiIpv4(context)
@@ -1670,6 +1699,8 @@ class HybridShareManager(
             if (multicastLock?.isHeld == true) multicastLock?.release()
         } catch (_: Exception) {}
         unregisterPeerNetworkCallback()
+        TransferForegroundService.onCancelAction = null
+        TransferForegroundService.stop(context)
         stopHotspot()
         server.stop()
         _serverRunning.value = false

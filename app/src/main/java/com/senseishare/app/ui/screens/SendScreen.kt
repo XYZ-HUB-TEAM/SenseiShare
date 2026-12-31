@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -79,6 +80,7 @@ import com.senseishare.app.model.SharePayload
 import com.senseishare.app.model.SharedFileItem
 import com.senseishare.app.qr.QrCodeGenerator
 import com.senseishare.app.theme.SenseiColors
+import com.senseishare.app.ui.components.MediaThumbnail
 import com.senseishare.app.ui.components.senseiBounceClick
 import com.senseishare.app.ui.components.senseiEntrance
 
@@ -94,6 +96,7 @@ fun SendScreen(
     hotspotError: Boolean = false,
     onPickFiles: () -> Unit,
     onPickMedia: () -> Unit,
+    onPickApps: () -> Unit = {},
     onRemoveFile: (SharedFileItem) -> Unit,
     onClearQueue: () -> Unit,
     onSelectMode: (ShareMode) -> Unit,
@@ -313,19 +316,19 @@ fun SendScreen(
             }
         }
 
-        // File Picker Buttons
+        // File, Media & Installed Apps Picker Row
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .senseiEntrance(100),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .background(SenseiColors.Titanium)
                         .senseiBounceClick { onPickFiles() },
                     verticalAlignment = Alignment.CenterVertically,
@@ -335,13 +338,13 @@ fun SendScreen(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = null,
                         tint = SenseiColors.Obsidian,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = "Add Files",
+                        text = "Files",
                         color = SenseiColors.Obsidian,
-                        fontSize = 14.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -349,10 +352,10 @@ fun SendScreen(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .background(SenseiColors.Graphite)
-                        .border(1.dp, SenseiColors.HairlineBright, RoundedCornerShape(18.dp))
+                        .border(1.dp, SenseiColors.HairlineBright, RoundedCornerShape(16.dp))
                         .senseiBounceClick { onPickMedia() },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
@@ -361,11 +364,37 @@ fun SendScreen(
                         imageVector = Icons.Rounded.PhotoLibrary,
                         contentDescription = null,
                         tint = SenseiColors.Titanium,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = "Photos / Video",
+                        text = "Media",
+                        color = SenseiColors.Titanium,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(SenseiColors.Graphite)
+                        .border(1.dp, SenseiColors.HairlineBright, RoundedCornerShape(16.dp))
+                        .senseiBounceClick { onPickApps() },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Android,
+                        contentDescription = null,
+                        tint = SenseiColors.Titanium,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "Apps",
                         color = SenseiColors.Titanium,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold
@@ -418,17 +447,25 @@ fun SendScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(11.dp))
                                     .background(SenseiColors.Slate)
-                                    .padding(horizontal = 7.dp, vertical = 4.dp)
+                                    .border(0.6.dp, Color(0x1EFFFFFF), RoundedCornerShape(11.dp)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = FormatUtils.fileCategoryLabel(item.mimeType, item.name),
-                                    color = SenseiColors.Silver,
-                                    fontSize = 9.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                MediaThumbnail(
+                                    uriString = item.uriString,
+                                    mimeType = item.mimeType,
+                                    fileName = item.name
+                                ) {
+                                    Text(
+                                        text = FormatUtils.fileCategoryLabel(item.mimeType, item.name),
+                                        color = SenseiColors.Silver,
+                                        fontSize = 9.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {

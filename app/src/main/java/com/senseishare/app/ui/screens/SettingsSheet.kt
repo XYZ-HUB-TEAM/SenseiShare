@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.senseishare.app.BuildConfig
 import com.senseishare.app.model.AppSettings
 import com.senseishare.app.theme.SenseiColors
 import com.senseishare.app.ui.components.SenseiAppIconTile
@@ -50,6 +51,7 @@ fun SettingsSheet(
     visible: Boolean,
     settings: AppSettings,
     onSave: (AppSettings) -> Unit,
+    onShareSelfApp: () -> Unit = {},
     onReplaySplash: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -84,7 +86,7 @@ fun SettingsSheet(
                         indication = null
                     ) {}
                     .padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SenseiAppIconTile(size = 54.dp)
@@ -98,7 +100,7 @@ fun SettingsSheet(
                             letterSpacing = 2.sp
                         )
                         Text(
-                            text = "v1.0.0  •  Hybrid Nearby Engine",
+                            text = "v${BuildConfig.VERSION_NAME}  •  Hybrid Nearby Engine",
                             color = SenseiColors.Pewter,
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace
@@ -173,6 +175,29 @@ fun SettingsSheet(
                             fontFamily = FontFamily.Monospace
                         )
                     }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF1A1A22))
+                        .border(1.dp, SenseiColors.HairlineBright, RoundedCornerShape(14.dp))
+                        .senseiBounceClick {
+                            onDismiss()
+                            onShareSelfApp()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "SHARE SENSEI SHARE (.APK)",
+                        color = SenseiColors.Titanium,
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.1.sp
+                    )
                 }
 
                 Row(
