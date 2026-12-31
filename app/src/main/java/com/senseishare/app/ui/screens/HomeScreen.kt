@@ -78,6 +78,9 @@ fun HomeScreen(
     activeMode: ShareMode,
     wifiConnected: Boolean,
     hotspotActive: Boolean,
+    hotspotMessage: String? = null,
+    hotspotStarting: Boolean = false,
+    hotspotError: Boolean = false,
     isScanning: Boolean,
     peers: List<NearbyPeer>,
     queuedCount: Int,
@@ -85,6 +88,7 @@ fun HomeScreen(
     onSendClick: () -> Unit,
     onReceiveClick: () -> Unit,
     onSelectQuickMode: (ShareMode) -> Unit,
+    onOpenWifiSettings: () -> Unit = {},
     onPeerTap: (NearbyPeer) -> Unit,
     onRefreshRadar: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -265,6 +269,46 @@ fun HomeScreen(
                                             fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium
                                         )
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!hotspotMessage.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (hotspotError) Color(0xFF241416) else Color(0xFF141418))
+                                .border(
+                                    0.8.dp,
+                                    if (hotspotError) SenseiColors.StatusError.copy(alpha = 0.45f) else Color(0x1EFFFFFF),
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (hotspotStarting) "⏳ $hotspotMessage" else hotspotMessage,
+                                color = if (hotspotError) Color(0xFFFFB4AB) else SenseiColors.Silver,
+                                fontSize = 11.5.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (hotspotError) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(SenseiColors.Titanium)
+                                        .senseiBounceClick { onOpenWifiSettings() }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "Wi-Fi",
+                                        color = SenseiColors.Obsidian,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }

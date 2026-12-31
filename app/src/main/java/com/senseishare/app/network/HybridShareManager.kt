@@ -1,13 +1,17 @@
 package com.senseishare.app.network
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.SoftApConfiguration
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
 import android.os.Build
@@ -92,6 +96,15 @@ class HybridShareManager(
     private val _hotspotStatusMessage = MutableStateFlow<String?>(null)
     val hotspotStatusMessage: StateFlow<String?> = _hotspotStatusMessage.asStateFlow()
 
+    private val _hotspotStarting = MutableStateFlow(false)
+    val hotspotStarting: StateFlow<Boolean> = _hotspotStarting.asStateFlow()
+
+    private val _hotspotError = MutableStateFlow(false)
+    val hotspotError: StateFlow<Boolean> = _hotspotError.asStateFlow()
+
+    private val _externalHotspotDetected = MutableStateFlow(false)
+    val externalHotspotDetected: StateFlow<Boolean> = _externalHotspotDetected.asStateFlow()
+
     private val _wifiConnected = MutableStateFlow(NetworkUtils.isConnectedToWifi(context))
     val wifiConnected: StateFlow<Boolean> = _wifiConnected.asStateFlow()
 
@@ -105,6 +118,9 @@ class HybridShareManager(
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
     private val peersLock = Any()
+    private val nsdResolveLock = Any()
+    private val nsdResolveQueue = ArrayDeque<NsdServiceInfo>()
+    private var nsdResolving = false
     private var pendingIncomingDecision: CompletableDeferred<Boolean>? = null
 
     @Volatile
@@ -114,10 +130,13 @@ class HybridShareManager(
     private var multicastLock: WifiManager.MulticastLock? = null
     private var nsdRegistrationListener: NsdManager.RegistrationListener? = null
     private var nsdDiscoveryListener: NsdManager.DiscoveryListener? = null
+    private var wifiMonitorCallback: ConnectivityManager.NetworkCallback? = null
     private var udpListenJob: Job? = null
     private var udpBroadcastJob: Job? = null
+    private var hotspotIpPollJob: Job? = null
     private var hotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
     private var peerNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var activePeerNetwork: Network? = null
 
     private val server = LocalFileServer(
         context = context,
@@ -173,21 +192,75 @@ class HybridShareManager(
     )
 
     fun refreshNetworkState() {
-        _wifiConnected.value = NetworkUtils.isConnectedToWifi(context)
-        val ip = NetworkUtils.getLocalIpAddress(preferHotspot = _hotspotCredentials.value != null)
-        if (_serverRunning.value && ip != null) {
-            _localUrl.value = "http://$ip:${server.port}"
+        val wifiUp = NetworkUtils.isConnectedToWifi(context)
+        val staIp = NetworkUtils.getActiveWifiIpv4(context)
+        val extAp = NetworkUtils.hasHotspotInterface(excludeWifiIp = staIp)
+        _wifiConnected.value = wifiUp
+        _externalHotspotDetected.value = extAp
+
+        val preferHotspot = _hotspotCredentials.value != null || (!wifiUp && extAp)
+        val ip = if (_hotspotCredentials.value != null) {
+            NetworkUtils.getLocalIpAddress(preferHotspot = true, excludeIp = staIp)
+                ?: NetworkUtils.getLocalIpAddress(preferHotspot = true)
+        } else {
+            NetworkUtils.getLocalIpAddress(preferHotspot = preferHotspot) ?: staIp
+        }
+
+        if (_serverRunning.value && server.port > 0) {
+            _localUrl.value = if (!ip.isNullOrBlank()) "http://$ip:${server.port}" else null
+            _hotspotCredentials.value?.let { creds ->
+                if (!ip.isNullOrBlank() && creds.gatewayIp != ip) {
+                    _hotspotCredentials.value = creds.copy(gatewayIp = ip)
+                }
+            }
         }
     }
 
+    private fun registerWifiMonitor() {
+        if (wifiMonitorCallback != null) return
+        val cm = connectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                refreshNetworkState()
+                if (_isScanning.value && server.port > 0) {
+                    sendUdpBurst(server.port)
+                }
+            }
+
+            override fun onLost(network: Network) {
+                refreshNetworkState()
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: android.net.LinkProperties) {
+                refreshNetworkState()
+            }
+        }
+        try {
+            val req = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .build()
+            cm.registerNetworkCallback(req, cb)
+            wifiMonitorCallback = cb
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unregisterWifiMonitor() {
+        wifiMonitorCallback?.let {
+            try {
+                connectivityManager?.unregisterNetworkCallback(it)
+            } catch (_: Exception) {
+            }
+        }
+        wifiMonitorCallback = null
+    }
+
     fun startDiscoveryAndServer(files: List<SharedFileItem>) {
-        refreshNetworkState()
         server.updateSharedFiles(files)
         val port = server.start()
         _serverRunning.value = true
-
-        val ip = NetworkUtils.getLocalIpAddress(preferHotspot = _hotspotCredentials.value != null)
-        _localUrl.value = if (ip != null) "http://$ip:$port" else "http://0.0.0.0:$port"
+        registerWifiMonitor()
+        refreshNetworkState()
 
         if (!_isScanning.value) {
             _isScanning.value = true
@@ -195,6 +268,8 @@ class HybridShareManager(
             registerNsd(port)
             startNsdDiscovery()
             startUdpBeacon(port)
+        } else if (port > 0) {
+            sendUdpBurst(port)
         }
     }
 
@@ -206,7 +281,7 @@ class HybridShareManager(
     }
 
     /**
-     * Immediately sends a fresh UDP beacon burst to discover peers on the local Wi-Fi subnet.
+     * Immediately sends a fresh UDP beacon burst across ALL active Wi-Fi / Hotspot interfaces.
      */
     fun triggerDiscoveryBurst(files: List<SharedFileItem>) {
         refreshNetworkState()
@@ -216,11 +291,15 @@ class HybridShareManager(
         }
         val activePort = server.port
         if (activePort <= 0) return
+        sendUdpBurst(activePort)
+    }
+
+    private fun sendUdpBurst(activePort: Int) {
         scope.launch(Dispatchers.IO) {
             val socket = try { DatagramSocket().apply { broadcast = true } } catch (_: Exception) { return@launch }
             try {
                 val payload = buildUdpPacketJson("beacon", activePort)
-                val targets = listOf(NetworkUtils.getBroadcastAddress(), "255.255.255.255").distinct()
+                val targets = NetworkUtils.getBroadcastAddresses()
                 repeat(2) {
                     targets.forEach { target ->
                         try {
@@ -238,8 +317,8 @@ class HybridShareManager(
     }
 
     fun buildCurrentPayload(files: List<SharedFileItem>): SharePayload? {
-        val url = _localUrl.value ?: return null
         val creds = _hotspotCredentials.value
+        val url = _localUrl.value ?: return null
         return SharePayload(
             url = url,
             deviceName = settingsProvider().deviceName,
@@ -248,16 +327,25 @@ class HybridShareManager(
             fileCount = files.size,
             totalBytes = files.sumOf { it.sizeBytes },
             hotspotSsid = creds?.ssid,
-            hotspotPassword = creds?.password
+            hotspotPassword = creds?.password,
+            hotspotSecurity = creds?.security
         )
     }
 
     fun stopHotspot() {
+        hotspotIpPollJob?.cancel()
+        hotspotIpPollJob = null
         try {
             hotspotReservation?.close()
         } catch (_: Exception) {
         }
         hotspotReservation = null
+        _hotspotReservationCleanup()
+    }
+
+    private fun _hotspotReservationCleanup() {
+        _hotspotStarting.value = false
+        _hotspotError.value = false
         _hotspotCredentials.value = null
         _hotspotStatusMessage.value = null
         _activeMode.value = ShareMode.WIFI_LAN
@@ -268,83 +356,185 @@ class HybridShareManager(
     @SuppressLint("MissingPermission")
     fun startOfflineHotspot(files: List<SharedFileItem>) {
         val wm = wifiManager ?: run {
+            _hotspotError.value = true
+            _hotspotStarting.value = false
             _hotspotStatusMessage.value = "Wi-Fi hardware unavailable on this device"
+            _statusBanner.value = _hotspotStatusMessage.value
             return
         }
         if (hotspotReservation != null && _hotspotCredentials.value != null) {
             _activeMode.value = ShareMode.HOTSPOT
             server.activeMode = ShareMode.HOTSPOT
+            _hotspotError.value = false
+            _hotspotStarting.value = false
             return
         }
-        _hotspotStatusMessage.value = "Creating private offline hotspot…"
+        if (_hotspotStarting.value) return
+
+        // On Android 8-12 (API 26-32), LocalOnlyHotspot requires system Location toggle to be ON
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            val locEnabled = try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    lm?.isLocationEnabled == true
+                } else {
+                    @Suppress("DEPRECATION")
+                    lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true ||
+                        lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true
+                }
+            } catch (_: Exception) {
+                true
+            }
+            if (!locEnabled) {
+                _hotspotError.value = true
+                _hotspotStarting.value = false
+                _hotspotStatusMessage.value = "Turn on Location (GPS) to start offline hotspot on this Android version"
+                _statusBanner.value = _hotspotStatusMessage.value
+                return
+            }
+        }
+
+        _hotspotError.value = false
+        _hotspotStarting.value = true
+        _hotspotStatusMessage.value = "Starting private offline hotspot…"
+
+        val staIpBeforeHotspot = NetworkUtils.getActiveWifiIpv4(context)
         try {
             wm.startLocalOnlyHotspot(
                 object : WifiManager.LocalOnlyHotspotCallback() {
                     override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation?) {
                         super.onStarted(reservation)
+                        _hotspotStarting.value = false
                         if (reservation == null) {
+                            _hotspotError.value = true
                             _hotspotStatusMessage.value = "Hotspot failed to initialize"
+                            _statusBanner.value = _hotspotStatusMessage.value
                             return
                         }
                         hotspotReservation = reservation
-                        val (ssid, pass) = extractHotspotCredentials(reservation)
-                        val apIp = NetworkUtils.getLocalIpAddress(preferHotspot = true) ?: "192.168.43.1"
-                        val creds = HotspotCredentials(ssid = ssid, password = pass, gatewayIp = apIp)
-                        _hotspotCredentials.value = creds
-                        _activeMode.value = ShareMode.HOTSPOT
-                        server.activeMode = ShareMode.HOTSPOT
+                        val (ssid, pass, sec) = extractHotspotCredentials(reservation)
                         val port = server.start()
                         server.updateSharedFiles(files)
                         _serverRunning.value = true
-                        _localUrl.value = "http://$apIp:$port"
-                        _hotspotStatusMessage.value = "Offline hotspot active • No internet needed"
+                        _activeMode.value = ShareMode.HOTSPOT
+                        server.activeMode = ShareMode.HOTSPOT
+                        _hotspotError.value = false
+
+                        val immediateIp = NetworkUtils.getLocalIpAddress(
+                            preferHotspot = true,
+                            excludeIp = staIpBeforeHotspot
+                        )
+                        val initialIp = immediateIp ?: "192.168.43.1"
+                        _hotspotCredentials.value = HotspotCredentials(
+                            ssid = ssid,
+                            password = pass,
+                            gatewayIp = initialIp,
+                            security = sec
+                        )
+                        if (!immediateIp.isNullOrBlank()) {
+                            _localUrl.value = "http://$immediateIp:$port"
+                            _hotspotStatusMessage.value = "Hotspot active ($ssid) • Ready to scan"
+                            sendUdpBurst(port)
+                        } else {
+                            // Android 11-15 SoftAP assigns a random 192.168.x.1 IP slightly after onStarted()
+                            _localUrl.value = null
+                            _hotspotStatusMessage.value = "Hotspot started — acquiring local IP…"
+                            hotspotIpPollJob?.cancel()
+                            hotspotIpPollJob = scope.launch(Dispatchers.IO) {
+                                var foundIp: String? = null
+                                repeat(25) {
+                                    delay(200L)
+                                    val candidate = NetworkUtils.getLocalIpAddress(
+                                        preferHotspot = true,
+                                        excludeIp = staIpBeforeHotspot
+                                    )
+                                    if (!candidate.isNullOrBlank()) {
+                                        foundIp = candidate
+                                        return@repeat
+                                    }
+                                }
+                                val finalIp = foundIp ?: NetworkUtils.getLocalIpAddress(preferHotspot = true) ?: "192.168.43.1"
+                                _hotspotCredentials.value = HotspotCredentials(
+                                    ssid = ssid,
+                                    password = pass,
+                                    gatewayIp = finalIp,
+                                    security = sec
+                                )
+                                _localUrl.value = "http://$finalIp:$port"
+                                _hotspotStatusMessage.value = if (foundIp != null) {
+                                    "Hotspot active ($ssid) • Ready to scan"
+                                } else {
+                                    "Hotspot active ($ssid) • Other phone can scan Wi-Fi QR or App QR"
+                                }
+                                sendUdpBurst(port)
+                            }
+                        }
                     }
 
                     override fun onStopped() {
                         super.onStopped()
+                        hotspotIpPollJob?.cancel()
+                        hotspotIpPollJob = null
                         hotspotReservation = null
+                        _hotspotStarting.value = false
                         _hotspotCredentials.value = null
                         _activeMode.value = ShareMode.WIFI_LAN
                         server.activeMode = ShareMode.WIFI_LAN
                         _hotspotStatusMessage.value = "Offline hotspot stopped"
+                        refreshNetworkState()
                     }
 
                     override fun onFailed(reason: Int) {
                         super.onFailed(reason)
+                        _hotspotStarting.value = false
+                        _hotspotError.value = true
                         val text = when (reason) {
-                            ERROR_NO_CHANNEL -> "No Wi-Fi channel available right now"
-                            ERROR_GENERIC -> "Turn off Mobile Hotspot / Airplane Mode and retry"
-                            ERROR_INCOMPATIBLE_MODE -> "Incompatible Wi-Fi mode — disable existing hotspot"
+                            ERROR_NO_CHANNEL -> "No Wi-Fi channel available right now — retry in a moment"
+                            ERROR_GENERIC -> "Turn off Mobile Hotspot / Airplane Mode and turn on Wi-Fi, then retry"
+                            ERROR_INCOMPATIBLE_MODE -> "Turn off your existing Mobile Hotspot first, then retry"
                             ERROR_TETHERING_DISALLOWED -> "Hotspot restricted by device policy"
                             else -> "Could not start offline hotspot (code $reason)"
                         }
                         _hotspotStatusMessage.value = text
+                        _statusBanner.value = text
                     }
                 },
                 Handler(Looper.getMainLooper())
             )
         } catch (_: SecurityException) {
+            _hotspotStarting.value = false
+            _hotspotError.value = true
             _hotspotStatusMessage.value = "Grant Nearby Wi-Fi / Location permission to start hotspot"
+            _statusBanner.value = _hotspotStatusMessage.value
         } catch (e: Exception) {
+            _hotspotStarting.value = false
+            _hotspotError.value = true
             _hotspotStatusMessage.value = e.message ?: "Unable to start offline hotspot"
+            _statusBanner.value = _hotspotStatusMessage.value
         }
     }
 
     private fun extractHotspotCredentials(
         reservation: WifiManager.LocalOnlyHotspotReservation
-    ): Pair<String, String> {
+    ): Triple<String, String, String> {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val cfg = reservation.softApConfiguration
             val rawSsid = cfg.ssid?.trim('"') ?: "SenseiShare"
             val pass = cfg.passphrase ?: ""
-            rawSsid to pass
+            val sec = when (cfg.securityType) {
+                SoftApConfiguration.SECURITY_TYPE_OPEN -> "open"
+                SoftApConfiguration.SECURITY_TYPE_WPA3_SAE -> "wpa3"
+                else -> "wpa2"
+            }
+            Triple(rawSsid, pass, sec)
         } else {
             @Suppress("DEPRECATION")
             val cfg = reservation.wifiConfiguration
             val rawSsid = cfg?.SSID?.trim('"') ?: "SenseiShare"
             @Suppress("DEPRECATION")
             val pass = cfg?.preSharedKey?.trim('"') ?: ""
-            rawSsid to pass
+            val sec = if (pass.isBlank()) "open" else "wpa2"
+            Triple(rawSsid, pass, sec)
         }
     }
 
@@ -356,12 +546,20 @@ class HybridShareManager(
 
     fun cancelActiveTransfer() {
         transferCancelled = true
+        if (_activeTransfer.value?.status == TransferStatus.CONNECTING) {
+            unregisterPeerNetworkCallback()
+            _activeTransfer.value = null
+        }
     }
 
     fun dismissTransferOverlay() {
+        val status = _activeTransfer.value?.status
         _activeTransfer.value = null
         speedSamples.clear()
         transferCancelled = false
+        if (status == TransferStatus.FAILED || status == TransferStatus.CANCELLED) {
+            unregisterPeerNetworkCallback()
+        }
     }
 
     fun clearStatusBanner() {
@@ -417,7 +615,7 @@ class HybridShareManager(
                     put("files", reqFiles)
                 }.toString()
 
-                val handshakeConn = (URL("${peer.baseUrl}/api/transfer-request").openConnection() as HttpURLConnection).apply {
+                val handshakeConn = NetworkUtils.openHttpConnection("${peer.baseUrl}/api/transfer-request", context).apply {
                     requestMethod = "POST"
                     doOutput = true
                     connectTimeout = 8_000
@@ -454,7 +652,7 @@ class HybridShareManager(
                     val qMime = URLEncoder.encode(item.mimeType, "UTF-8")
                     val uploadUrl = "${peer.baseUrl}/api/upload?requestId=$requestId&name=$qName&mime=$qMime&size=${item.sizeBytes}&index=${idx + 1}&total=${files.size}"
 
-                    val conn = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
+                    val conn = NetworkUtils.openHttpConnection(uploadUrl, context).apply {
                         requestMethod = "POST"
                         doOutput = true
                         connectTimeout = 10_000
@@ -546,7 +744,7 @@ class HybridShareManager(
                 _activeTransfer.update {
                     it?.copy(
                         status = TransferStatus.FAILED,
-                        errorMessage = e.message ?: "Transfer failed"
+                        errorMessage = e.message ?: "Transfer failed — check both phones are on the same Wi-Fi or Hotspot"
                     )
                 }
             } finally {
@@ -556,67 +754,347 @@ class HybridShareManager(
     }
 
     /**
-     * Pulls all queued files from a scanned QR payload or typed URL with automatic
-     * Range-resume retry (up to 3 attempts) and CRC32 verification.
+     * Pulls all queued files from a scanned Sensei Share QR payload or typed URL.
+     * - Immediately displays CONNECTING UI so it never feels stuck/silent.
+     * - Fast-probes direct Wi-Fi first; only prompts `WifiNetworkSpecifier` when needed.
+     * - Pins sockets to the Wi-Fi / hotspot [Network] so mobile data never hijacks local IPs.
+     * - Discovers the live DHCP gateway IP on hotspots in case the QR IP is stale or randomized.
      */
     fun connectAndReceiveFromPayload(payload: SharePayload) {
-        if (!payload.hotspotSsid.isNullOrBlank() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            _statusBanner.value = "Joining ${payload.hotspotSsid}…"
-            val specifier = WifiNetworkSpecifier.Builder()
-                .setSsid(payload.hotspotSsid)
-                .apply {
-                    if (!payload.hotspotPassword.isNullOrBlank()) {
-                        setWpa2Passphrase(payload.hotspotPassword)
-                    }
-                }
-                .build()
-            val req = NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .setNetworkSpecifier(specifier)
-                .build()
+        transferCancelled = false
+        speedSamples.clear()
 
-            unregisterPeerNetworkCallback()
-            val cb = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) {
-                    super.onAvailable(network)
-                    _statusBanner.value = "Connected to ${payload.deviceName}"
-                    downloadFromSession(payload, network)
-                }
+        val hasHotspotSsid = !payload.hotspotSsid.isNullOrBlank()
+        _activeTransfer.value = TransferProgress(
+            direction = TransferDirection.RECEIVED,
+            peerName = payload.deviceName,
+            mode = payload.mode,
+            currentFileName = if (hasHotspotSsid) "Checking ${payload.hotspotSsid}…" else "Connecting to ${payload.deviceName}…",
+            currentFileIndex = 0,
+            totalFiles = payload.fileCount.coerceAtLeast(1),
+            transferredBytes = 0L,
+            totalBytes = payload.totalBytes,
+            speedBytesPerSec = 0L,
+            status = TransferStatus.CONNECTING,
+            statusNote = "Probing sender on local network"
+        )
 
-                override fun onUnavailable() {
-                    super.onUnavailable()
-                    _statusBanner.value = "Could not join hotspot — connect manually in Wi-Fi settings"
-                }
+        scope.launch(Dispatchers.IO) {
+            // Fast probe: if sender URL is already reachable (same Wi-Fi or already connected to hotspot), download directly!
+            if (payload.url.isNotBlank() && !payload.url.contains("0.0.0.0") && quickPing(payload.url, activePeerNetwork ?: NetworkUtils.findWifiNetwork(context))) {
+                downloadFromSession(payload, activePeerNetwork ?: NetworkUtils.findWifiNetwork(context))
+                return@launch
             }
-            peerNetworkCallback = cb
-            connectivityManager?.requestNetwork(req, cb)
-        } else {
-            downloadFromSession(payload, null)
+
+            if (hasHotspotSsid) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    joinWifiAndDownload(
+                        ssid = payload.hotspotSsid!!,
+                        password = payload.hotspotPassword.orEmpty(),
+                        security = payload.hotspotSecurity ?: if (payload.hotspotPassword.isNullOrBlank()) "open" else "wpa2",
+                        payload = payload,
+                        isWifiQrOnly = false
+                    )
+                } else {
+                    copyPasswordToClipboard(payload.hotspotPassword)
+                    _activeTransfer.value = TransferProgress(
+                        direction = TransferDirection.RECEIVED,
+                        peerName = payload.deviceName,
+                        mode = ShareMode.HOTSPOT,
+                        currentFileName = "Join \"${payload.hotspotSsid}\"",
+                        currentFileIndex = 0,
+                        totalFiles = payload.fileCount.coerceAtLeast(1),
+                        transferredBytes = 0L,
+                        totalBytes = payload.totalBytes,
+                        speedBytesPerSec = 0L,
+                        status = TransferStatus.FAILED,
+                        errorMessage = "Connect Wi-Fi to \"${payload.hotspotSsid}\" in Settings, then scan the QR again.",
+                        statusNote = if (!payload.hotspotPassword.isNullOrBlank()) "Hotspot password copied to clipboard" else null,
+                        showWifiSettingsAction = true
+                    )
+                }
+            } else {
+                downloadFromSession(payload, null)
+            }
         }
     }
 
-    private fun downloadFromSession(payload: SharePayload, boundNetwork: Network?) {
+    /**
+     * Handles standard `WIFI:T:WPA;S:...;P:...;;` QR codes scanned directly inside Sensei Share:
+     * joins the hotspot and automatically probes its gateway (`:47561`) for queued files.
+     */
+    fun connectFromWifiQr(creds: HotspotCredentials) {
+        transferCancelled = false
+        speedSamples.clear()
+        val syntheticPayload = SharePayload(
+            url = "http://${creds.gatewayIp}:${LocalFileServer.DEFAULT_PORT}",
+            deviceName = creds.ssid,
+            mode = ShareMode.HOTSPOT,
+            sessionToken = "",
+            fileCount = 0,
+            totalBytes = 0L,
+            hotspotSsid = creds.ssid,
+            hotspotPassword = creds.password,
+            hotspotSecurity = creds.security
+        )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            _activeTransfer.value = TransferProgress(
+                direction = TransferDirection.RECEIVED,
+                peerName = creds.ssid,
+                mode = ShareMode.HOTSPOT,
+                currentFileName = "Joining hotspot…",
+                currentFileIndex = 0,
+                totalFiles = 1,
+                transferredBytes = 0L,
+                totalBytes = 0L,
+                speedBytesPerSec = 0L,
+                status = TransferStatus.CONNECTING,
+                statusNote = "Tap \"Connect\" on the Android Wi-Fi prompt"
+            )
+            joinWifiAndDownload(
+                ssid = creds.ssid,
+                password = creds.password,
+                security = creds.security,
+                payload = syntheticPayload,
+                isWifiQrOnly = true
+            )
+        } else {
+            copyPasswordToClipboard(creds.password)
+            _activeTransfer.value = TransferProgress(
+                direction = TransferDirection.RECEIVED,
+                peerName = creds.ssid,
+                mode = ShareMode.HOTSPOT,
+                currentFileName = "Connect to ${creds.ssid}",
+                currentFileIndex = 0,
+                totalFiles = 1,
+                transferredBytes = 0L,
+                totalBytes = 0L,
+                speedBytesPerSec = 0L,
+                status = TransferStatus.FAILED,
+                errorMessage = "On Android 8–9, connect to \"${creds.ssid}\" in Wi-Fi Settings first, then scan the App QR.",
+                statusNote = if (creds.password.isNotBlank()) "Password copied to clipboard" else null,
+                showWifiSettingsAction = true
+            )
+        }
+    }
+
+    private fun joinWifiAndDownload(
+        ssid: String,
+        password: String,
+        security: String,
+        payload: SharePayload,
+        isWifiQrOnly: Boolean
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val cm = connectivityManager ?: run {
+            _activeTransfer.update {
+                it?.copy(
+                    status = TransferStatus.FAILED,
+                    errorMessage = "Network service unavailable",
+                    showWifiSettingsAction = true
+                )
+            }
+            return
+        }
+
+        _activeTransfer.update {
+            it?.copy(
+                currentFileName = "Join \"$ssid\"",
+                status = TransferStatus.CONNECTING,
+                statusNote = "Approve the Android Wi-Fi prompt to connect"
+            )
+        }
+
+        val specifierBuilder = WifiNetworkSpecifier.Builder().setSsid(ssid)
+        when {
+            password.isBlank() || security.equals("open", ignoreCase = true) -> Unit
+            security.equals("wpa3", ignoreCase = true) -> specifierBuilder.setWpa3Passphrase(password)
+            else -> specifierBuilder.setWpa2Passphrase(password)
+        }
+
+        val req = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .setNetworkSpecifier(specifierBuilder.build())
+            .build()
+
+        unregisterPeerNetworkCallback()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                super.onAvailable(network)
+                activePeerNetwork = network
+                if (transferCancelled) return
+                _statusBanner.value = "Joined $ssid"
+                _activeTransfer.update {
+                    it?.copy(
+                        currentFileName = "Finding sender on $ssid…",
+                        status = TransferStatus.CONNECTING,
+                        statusNote = "Connected — checking shared files"
+                    )
+                }
+                downloadFromSession(payload, network, isWifiQrOnly = isWifiQrOnly)
+            }
+
+            override fun onUnavailable() {
+                super.onUnavailable()
+                if (transferCancelled) return
+                copyPasswordToClipboard(password)
+                _activeTransfer.value = TransferProgress(
+                    direction = TransferDirection.RECEIVED,
+                    peerName = payload.deviceName,
+                    mode = ShareMode.HOTSPOT,
+                    currentFileName = "Could not join \"$ssid\"",
+                    currentFileIndex = 0,
+                    totalFiles = payload.fileCount.coerceAtLeast(1),
+                    transferredBytes = 0L,
+                    totalBytes = payload.totalBytes,
+                    speedBytesPerSec = 0L,
+                    status = TransferStatus.FAILED,
+                    errorMessage = "Tap \"Open Wi-Fi Settings\", connect to \"$ssid\", then tap Scan QR or Join again. (Make sure Wi-Fi is ON and you tap Connect on the prompt.)",
+                    statusNote = if (password.isNotBlank()) "Hotspot password copied to clipboard" else null,
+                    showWifiSettingsAction = true
+                )
+            }
+
+            override fun onLost(network: Network) {
+                super.onLost(network)
+                if (activePeerNetwork == network) activePeerNetwork = null
+            }
+        }
+        peerNetworkCallback = cb
+        try {
+            cm.requestNetwork(req, cb, Handler(Looper.getMainLooper()), 30_000)
+        } catch (e: Exception) {
+            copyPasswordToClipboard(password)
+            _activeTransfer.value = TransferProgress(
+                direction = TransferDirection.RECEIVED,
+                peerName = payload.deviceName,
+                mode = ShareMode.HOTSPOT,
+                currentFileName = "Could not start Wi-Fi join",
+                currentFileIndex = 0,
+                totalFiles = 1,
+                transferredBytes = 0L,
+                totalBytes = 0L,
+                speedBytesPerSec = 0L,
+                status = TransferStatus.FAILED,
+                errorMessage = e.message ?: "Connect manually to \"$ssid\" in Wi-Fi Settings.",
+                statusNote = if (password.isNotBlank()) "Password copied to clipboard" else null,
+                showWifiSettingsAction = true
+            )
+        }
+    }
+
+    private fun copyPasswordToClipboard(password: String?) {
+        if (password.isNullOrBlank()) return
+        try {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("Sensei Share Hotspot Password", password))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun quickPing(baseUrl: String, boundNetwork: Network?): Boolean {
+        return try {
+            val conn = NetworkUtils.openHttpConnection("$baseUrl/api/ping", context, boundNetwork).apply {
+                connectTimeout = 1_400
+                readTimeout = 1_400
+            }
+            val code = conn.responseCode
+            conn.disconnect()
+            code in 200..299
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun extractPort(urlStr: String): Int {
+        return try {
+            val u = URL(urlStr)
+            if (u.port > 0) u.port else LocalFileServer.DEFAULT_PORT
+        } catch (_: Exception) {
+            LocalFileServer.DEFAULT_PORT
+        }
+    }
+
+    private fun downloadFromSession(
+        payload: SharePayload,
+        boundNetwork: Network?,
+        isWifiQrOnly: Boolean = false
+    ) {
         transferCancelled = false
         speedSamples.clear()
 
         scope.launch(Dispatchers.IO) {
             val locks = NetworkUtils.acquireTransferLocks(context)
             val openConn: (String) -> HttpURLConnection = { urlStr ->
-                val url = URL(urlStr)
-                (if (boundNetwork != null) boundNetwork.openConnection(url) else url.openConnection()) as HttpURLConnection
+                NetworkUtils.openHttpConnection(urlStr, context, boundNetwork)
             }
 
             try {
-                val infoConn = openConn("${payload.url}/api/info").apply {
-                    connectTimeout = 8_000
-                    readTimeout = 10_000
+                // Build candidate sender base URLs: QR URL first + live DHCP gateway IP (crucial on Android 11-15 hotspots!)
+                val targetPort = extractPort(payload.url)
+                var resolvedBaseUrl: String? = null
+                var infoJson: JSONObject? = null
+                var lastConnectErr: Exception? = null
+
+                val maxProbeRounds = if (boundNetwork != null) 4 else 2
+                for (round in 1..maxProbeRounds) {
+                    if (transferCancelled) return@launch
+                    val candidates = linkedSetOf<String>()
+                    if (payload.url.isNotBlank() && !payload.url.contains("0.0.0.0")) {
+                        candidates.add(payload.url.trimEnd('/'))
+                    }
+                    val gw = NetworkUtils.getGatewayIpv4(context, boundNetwork)
+                    if (!gw.isNullOrBlank()) {
+                        candidates.add("http://$gw:$targetPort")
+                        if (targetPort != LocalFileServer.DEFAULT_PORT) {
+                            candidates.add("http://$gw:${LocalFileServer.DEFAULT_PORT}")
+                        }
+                    }
+
+                    for (base in candidates) {
+                        if (transferCancelled) return@launch
+                        try {
+                            val infoConn = openConn("$base/api/info").apply {
+                                connectTimeout = 3_500
+                                readTimeout = 6_000
+                            }
+                            try {
+                                val code = infoConn.responseCode
+                                if (code in 200..299) {
+                                    val body = infoConn.inputStream.bufferedReader().readText()
+                                    val parsed = JSONObject(body)
+                                    resolvedBaseUrl = base
+                                    infoJson = parsed
+                                    break
+                                } else {
+                                    lastConnectErr = IllegalStateException("Sender returned HTTP $code")
+                                }
+                            } finally {
+                                infoConn.disconnect()
+                            }
+                        } catch (e: Exception) {
+                            lastConnectErr = e
+                        }
+                    }
+                    if (infoJson != null) break
+                    if (round < maxProbeRounds) {
+                        delay(700L)
+                    }
                 }
-                if (infoConn.responseCode !in 200..299) {
-                    throw IllegalStateException("Sender offline (HTTP ${infoConn.responseCode})")
+
+                val json = infoJson
+                val baseUrl = resolvedBaseUrl
+                if (json == null || baseUrl == null) {
+                    if (isWifiQrOnly) {
+                        _activeTransfer.value = null
+                        _statusBanner.value = "Connected to ${payload.deviceName} — now scan the App QR"
+                        return@launch
+                    }
+                    val detail = lastConnectErr?.message?.takeIf { it.isNotBlank() } ?: "Sender unreachable"
+                    throw IllegalStateException("Could not reach ${payload.deviceName} ($detail). Make sure both phones are on the same Wi-Fi/Hotspot and sender's screen is open.")
                 }
-                val json = JSONObject(infoConn.inputStream.bufferedReader().readText())
-                infoConn.disconnect()
 
                 val senderName = json.optString("deviceName", payload.deviceName)
                 val arr = json.optJSONArray("files") ?: JSONArray()
@@ -634,7 +1112,12 @@ class HybridShareManager(
                     }
                 }
                 if (remoteFiles.isEmpty()) {
-                    _statusBanner.value = "$senderName has no files queued yet"
+                    _activeTransfer.value = null
+                    _statusBanner.value = if (isWifiQrOnly) {
+                        "Connected to $senderName — pick files on sender to download"
+                    } else {
+                        "$senderName has no files queued yet"
+                    }
                     return@launch
                 }
 
@@ -670,7 +1153,7 @@ class HybridShareManager(
                     handle.outputStream.use { dst ->
                         var attempt = 0
                         while (!transferCancelled && attempt <= MAX_RETRIES) {
-                            val dlConn = openConn("${payload.url}/download/${file.index}").apply {
+                            val dlConn = openConn("$baseUrl/download/${file.index}").apply {
                                 connectTimeout = 10_000
                                 readTimeout = 45_000
                                 if (downloadedForFile > 0L) {
@@ -742,7 +1225,7 @@ class HybridShareManager(
 
                     // Verify CRC32 checksum from sender if available (single-pass verification!)
                     if (fileSucceeded) {
-                        val expectedCrc = fetchRemoteHash(openConn, "${payload.url}/api/hash/${file.index}")
+                        val expectedCrc = fetchRemoteHash(openConn, "$baseUrl/api/hash/${file.index}")
                         val localCrc = TransferEngineUtils.formatCrc32Hex(crc)
                         if (expectedCrc != null && !expectedCrc.equals(localCrc, ignoreCase = true)) {
                             allVerified = false
@@ -782,12 +1265,20 @@ class HybridShareManager(
                     )
                 }
             } catch (e: Exception) {
-                _activeTransfer.update {
-                    it?.copy(
-                        status = TransferStatus.FAILED,
-                        errorMessage = e.message ?: "Failed to download files"
-                    )
-                }
+                _activeTransfer.value = TransferProgress(
+                    direction = TransferDirection.RECEIVED,
+                    peerName = payload.deviceName,
+                    mode = payload.mode,
+                    currentFileName = "Could not connect",
+                    currentFileIndex = 0,
+                    totalFiles = payload.fileCount.coerceAtLeast(1),
+                    transferredBytes = 0L,
+                    totalBytes = payload.totalBytes,
+                    speedBytesPerSec = 0L,
+                    status = TransferStatus.FAILED,
+                    errorMessage = e.message ?: "Failed to download files",
+                    showWifiSettingsAction = true
+                )
             } finally {
                 locks.release()
             }
@@ -866,6 +1357,67 @@ class HybridShareManager(
         }
     }
 
+    private fun enqueueNsdResolve(mgr: NsdManager, info: NsdServiceInfo) {
+        val startNow = synchronized(nsdResolveLock) {
+            if (nsdResolveQueue.none { it.serviceName == info.serviceName }) {
+                nsdResolveQueue.addLast(info)
+            }
+            if (!nsdResolving) {
+                nsdResolving = true
+                true
+            } else {
+                false
+            }
+        }
+        if (startNow) resolveNextNsd(mgr)
+    }
+
+    private fun resolveNextNsd(mgr: NsdManager) {
+        val next = synchronized(nsdResolveLock) {
+            if (nsdResolveQueue.isEmpty()) {
+                nsdResolving = false
+                null
+            } else {
+                nsdResolveQueue.removeFirst()
+            }
+        } ?: return
+
+        try {
+            @Suppress("DEPRECATION")
+            mgr.resolveService(next, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(si: NsdServiceInfo?, errorCode: Int) {
+                    resolveNextNsd(mgr)
+                }
+
+                override fun onServiceResolved(si: NsdServiceInfo?) {
+                    val resolved = si
+                    if (resolved != null) {
+                        @Suppress("DEPRECATION")
+                        val host = resolved.host?.hostAddress
+                        if (!host.isNullOrBlank()) {
+                            val cleanName = resolved.serviceName
+                                .removePrefix("Sensei_")
+                                .substringBeforeLast('_')
+                                .ifBlank { "Sensei Peer" }
+                            recordPeer(
+                                NearbyPeer(
+                                    id = resolved.serviceName,
+                                    name = cleanName,
+                                    host = host,
+                                    port = resolved.port,
+                                    mode = ShareMode.WIFI_LAN
+                                )
+                            )
+                        }
+                    }
+                    resolveNextNsd(mgr)
+                }
+            })
+        } catch (_: Exception) {
+            resolveNextNsd(mgr)
+        }
+    }
+
     private fun startNsdDiscovery() {
         val mgr = nsdManager ?: return
         val listener = object : NsdManager.DiscoveryListener {
@@ -877,30 +1429,7 @@ class HybridShareManager(
                 val info = serviceInfo ?: return
                 if (!info.serviceType.contains("senseishare")) return
                 if (info.serviceName.endsWith("_$deviceId")) return
-                try {
-                    mgr.resolveService(info, object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(si: NsdServiceInfo?, errorCode: Int) {}
-                        override fun onServiceResolved(si: NsdServiceInfo?) {
-                            val resolved = si ?: return
-                            val host = resolved.host?.hostAddress ?: return
-                            val peerPort = resolved.port
-                            val cleanName = resolved.serviceName
-                                .removePrefix("Sensei_")
-                                .substringBeforeLast('_')
-                                .ifBlank { "Sensei Peer" }
-                            recordPeer(
-                                NearbyPeer(
-                                    id = resolved.serviceName,
-                                    name = cleanName,
-                                    host = host,
-                                    port = peerPort,
-                                    mode = ShareMode.WIFI_LAN
-                                )
-                            )
-                        }
-                    })
-                } catch (_: Exception) {
-                }
+                enqueueNsdResolve(mgr, info)
             }
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo?) {
@@ -921,8 +1450,7 @@ class HybridShareManager(
     }
 
     /**
-     * Sub-100ms UDP discovery with immediate unicast ACK reply so peers discover each other
-     * right away without waiting for the next broadcast cycle.
+     * Sub-100ms UDP discovery with immediate unicast ACK reply across ALL Wi-Fi/Hotspot subnets.
      */
     private fun startUdpBeacon(httpPort: Int) {
         udpListenJob = scope.launch(Dispatchers.IO) {
@@ -957,7 +1485,6 @@ class HybridShareManager(
                         )
                     )
 
-                    // Reply immediately with unicast ACK for instant mutual discovery
                     if (obj.optString("type", "beacon") == "beacon") {
                         try {
                             val ack = buildUdpPacketJson("ack", httpPort)
@@ -977,7 +1504,7 @@ class HybridShareManager(
             try {
                 while (isActive) {
                     val payload = buildUdpPacketJson("beacon", httpPort)
-                    val targets = listOf(NetworkUtils.getBroadcastAddress(), "255.255.255.255").distinct()
+                    val targets = NetworkUtils.getBroadcastAddresses()
                     targets.forEach { target ->
                         try {
                             val addr = InetAddress.getByName(target)
@@ -1026,6 +1553,7 @@ class HybridShareManager(
     }
 
     private fun unregisterPeerNetworkCallback() {
+        activePeerNetwork = null
         peerNetworkCallback?.let {
             try {
                 connectivityManager?.unregisterNetworkCallback(it)
@@ -1037,6 +1565,8 @@ class HybridShareManager(
 
     fun release() {
         _isScanning.value = false
+        unregisterWifiMonitor()
+        hotspotIpPollJob?.cancel()
         udpListenJob?.cancel()
         udpBroadcastJob?.cancel()
         nsdRegistrationListener?.let {

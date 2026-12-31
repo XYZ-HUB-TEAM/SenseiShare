@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.senseishare.app.model.HotspotCredentials
 import com.senseishare.app.model.SharePayload
 import com.senseishare.app.qr.QrScannerView
 import com.senseishare.app.theme.SenseiColors
@@ -51,8 +52,11 @@ import com.senseishare.app.ui.components.senseiEntrance
 fun ReceiveScreen(
     deviceName: String,
     cameraPermissionGranted: Boolean,
+    scanPaused: Boolean = false,
+    scannerResetKey: Int = 0,
     onRequestCameraPermission: () -> Unit,
     onPayloadScanned: (SharePayload) -> Unit,
+    onWifiQrScanned: (HotspotCredentials) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     var manualInput by remember { mutableStateOf("") }
@@ -127,20 +131,31 @@ fun ReceiveScreen(
         item {
             if (scannerActive) {
                 if (cameraPermissionGranted) {
-                    QrScannerView(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(340.dp)
-                            .senseiEntrance(70),
-                        onQrDetected = { raw ->
-                            val parsed = SharePayload.parse(raw)
-                            if (parsed != null) {
-                                onPayloadScanned(parsed)
-                            } else {
-                                onShowMessage("Unrecognized QR — scan a Sensei Share code")
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        QrScannerView(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(340.dp)
+                                .senseiEntrance(70),
+                            scanPaused = scanPaused,
+                            resetKey = scannerResetKey,
+                            onQrDetected = { raw ->
+                                val parsed = SharePayload.parse(raw)
+                                val wifi = if (parsed == null) HotspotCredentials.parseWifiQr(raw) else null
+                                when {
+                                    parsed != null -> onPayloadScanned(parsed)
+                                    wifi != null -> onWifiQrScanned(wifi)
+                                    else -> onShowMessage("Unrecognized QR — scan a Sensei Share or Wi-Fi QR")
+                                }
                             }
-                        }
-                    )
+                        )
+                        Text(
+                            text = "Tap preview to focus • Supports App QR & Wi-Fi QR",
+                            color = SenseiColors.Pewter,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        )
+                    }
                 } else {
                     Column(
                         modifier = Modifier

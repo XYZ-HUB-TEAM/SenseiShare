@@ -64,7 +64,8 @@ import kotlin.math.sin
 fun TransferProgressOverlay(
     progress: TransferProgress?,
     onCancel: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenWifiSettings: () -> Unit = {}
 ) {
     val haptics = LocalHapticFeedback.current
 
@@ -115,8 +116,9 @@ fun TransferProgressOverlay(
                         .padding(horizontal = 14.dp, vertical = 6.dp)
                 ) {
                     val label = when {
+                        state.status == TransferStatus.CONNECTING -> "CONNECTING TO ${state.peerName.uppercase()}"
                         state.status == TransferStatus.COMPLETED -> "TRANSFER COMPLETE"
-                        state.status == TransferStatus.FAILED -> "TRANSFER FAILED"
+                        state.status == TransferStatus.FAILED -> "CONNECTION / TRANSFER FAILED"
                         state.status == TransferStatus.CANCELLED -> "TRANSFER CANCELLED"
                         state.direction == TransferDirection.SENT -> "SENDING TO ${state.peerName.uppercase()}"
                         else -> "RECEIVING FROM ${state.peerName.uppercase()}"
@@ -205,8 +207,8 @@ fun TransferProgressOverlay(
                             )
                         }
 
-                        // Orbiting comet dot when active
-                        if (state.status == TransferStatus.ACTIVE) {
+                        // Orbiting comet dot when connecting or active
+                        if (state.status == TransferStatus.ACTIVE || state.status == TransferStatus.CONNECTING) {
                             val rad = Math.toRadians((orbitAngleState.value - 90f).toDouble())
                             val cometR = radius + strokeW * 1.45f
                             val cx = center.x + (cos(rad) * cometR).toFloat()
@@ -255,17 +257,21 @@ fun TransferProgressOverlay(
                     if (state.status != TransferStatus.COMPLETED) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = "${(animatedFraction * 100).toInt()}%",
-                                color = SenseiColors.Titanium,
-                                fontSize = 36.sp,
+                                text = when (state.status) {
+                                    TransferStatus.CONNECTING -> "•••"
+                                    TransferStatus.FAILED -> "!"
+                                    else -> "${(animatedFraction * 100).toInt()}%"
+                                },
+                                color = if (state.status == TransferStatus.FAILED) SenseiColors.StatusError else SenseiColors.Titanium,
+                                fontSize = if (state.status == TransferStatus.CONNECTING) 28.sp else 36.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace
                             )
                             Text(
-                                text = if (state.status == TransferStatus.ACTIVE) {
-                                    FormatUtils.formatSpeed(state.speedBytesPerSec)
-                                } else {
-                                    state.errorMessage?.take(18) ?: state.status.name
+                                text = when (state.status) {
+                                    TransferStatus.ACTIVE -> FormatUtils.formatSpeed(state.speedBytesPerSec)
+                                    TransferStatus.CONNECTING -> "WAIT"
+                                    else -> state.status.name
                                 },
                                 color = SenseiColors.Ash,
                                 fontSize = 12.sp,
@@ -282,27 +288,38 @@ fun TransferProgressOverlay(
                     color = SenseiColors.Titanium,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = buildString {
-                        append("File ${state.currentFileIndex}/${state.totalFiles}")
-                        append("  •  ")
-                        append(FormatUtils.formatBytes(state.transferredBytes))
-                        append(" / ")
-                        append(FormatUtils.formatBytes(state.totalBytes))
-                        if (state.status == TransferStatus.ACTIVE && state.etaSeconds > 0L) {
-                            append("  •  ${FormatUtils.formatEta(state.etaSeconds)}")
-                        }
-                    },
-                    color = SenseiColors.Pewter,
-                    fontSize = 12.sp
-                )
+                if (state.status == TransferStatus.FAILED && !state.errorMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = state.errorMessage,
+                        color = SenseiColors.Ash,
+                        fontSize = 12.5.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                } else if (state.status != TransferStatus.CONNECTING) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = buildString {
+                            append("File ${state.currentFileIndex}/${state.totalFiles}")
+                            append("  •  ")
+                            append(FormatUtils.formatBytes(state.transferredBytes))
+                            append(" / ")
+                            append(FormatUtils.formatBytes(state.totalBytes))
+                            if (state.status == TransferStatus.ACTIVE && state.etaSeconds > 0L) {
+                                append("  •  ${FormatUtils.formatEta(state.etaSeconds)}")
+                            }
+                        },
+                        color = SenseiColors.Pewter,
+                        fontSize = 12.sp
+                    )
+                }
                 val note = state.statusNote ?: if (state.status == TransferStatus.COMPLETED && state.verified) "CRC32 integrity verified" else null
                 if (!note.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = note,
                         color = if (state.verified && state.status == TransferStatus.COMPLETED) {
@@ -310,9 +327,10 @@ fun TransferProgressOverlay(
                         } else {
                             SenseiColors.Silver
                         },
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
-                        letterSpacing = 1.sp
+                        letterSpacing = 0.6.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
                 }
 
@@ -331,9 +349,31 @@ fun TransferProgressOverlay(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(22.dp))
 
-                val isDone = state.status != TransferStatus.ACTIVE
+                if (state.status == TransferStatus.FAILED && state.showWifiSettingsAction) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(SenseiColors.Graphite)
+                            .border(1.dp, SenseiColors.HairlineBright, RoundedCornerShape(16.dp))
+                            .senseiBounceClick { onOpenWifiSettings() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "OPEN WI-FI SETTINGS",
+                            color = SenseiColors.Titanium,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.4.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                val isDone = state.status != TransferStatus.ACTIVE && state.status != TransferStatus.CONNECTING
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -351,7 +391,11 @@ fun TransferProgressOverlay(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (isDone) "DONE" else "CANCEL TRANSFER",
+                        text = when {
+                            isDone -> "DONE"
+                            state.status == TransferStatus.CONNECTING -> "CANCEL"
+                            else -> "CANCEL TRANSFER"
+                        },
                         color = if (isDone) SenseiColors.Obsidian else SenseiColors.Titanium,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,

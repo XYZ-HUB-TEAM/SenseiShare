@@ -182,6 +182,16 @@ class LocalFileServer(
                     sendResponse(output, 200, "OK", "text/html; charset=utf-8", html.toByteArray(StandardCharsets.UTF_8))
                 }
 
+                method == "GET" && path == "/api/ping" -> {
+                    val json = JSONObject().apply {
+                        put("app", "sensei_share")
+                        put("ok", true)
+                        put("deviceName", deviceNameProvider())
+                        put("files", sharedFiles.size)
+                    }.toString()
+                    sendResponse(output, 200, "OK", "application/json; charset=utf-8", json.toByteArray(StandardCharsets.UTF_8))
+                }
+
                 method == "GET" && path == "/api/info" -> {
                     val json = buildInfoJson()
                     sendResponse(output, 200, "OK", "application/json; charset=utf-8", json.toByteArray(StandardCharsets.UTF_8))
@@ -662,10 +672,13 @@ class LocalFileServer(
             if (fileIndex >= totalFiles) {
                 approvedSessions.remove(requestId)
             }
-            if (success) {
-                sendResponse(output, 200, "OK", "application/json", """{"ok":true,"bytes":$received,"crc32":"$crcHex"}""".toByteArray())
-            } else {
-                sendResponse(output, 500, "Internal Server Error", "application/json", """{"ok":false}""".toByteArray())
+            try {
+                if (success) {
+                    sendResponse(output, 200, "OK", "application/json", """{"ok":true,"bytes":$received,"crc32":"$crcHex"}""".toByteArray())
+                } else {
+                    sendResponse(output, 500, "Internal Server Error", "application/json", """{"ok":false}""".toByteArray())
+                }
+            } catch (_: Exception) {
             }
         }
     }

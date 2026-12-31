@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -16,13 +17,10 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -40,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +54,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.senseishare.app.data.FormatUtils
 import com.senseishare.app.data.SenseiStore
 import com.senseishare.app.model.AppSettings
@@ -138,6 +140,7 @@ private fun SenseiShareRoot(
     onConsumeIntentUris: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val store = remember { SenseiStore(context) }
 
@@ -145,6 +148,7 @@ private fun SenseiShareRoot(
     var splashExitProgress by remember { mutableFloatStateOf(0f) }
     var selectedTab by remember { mutableStateOf(AppTab.HOME) }
     var showSettings by remember { mutableStateOf(false) }
+    var scannerResetKey by remember { mutableIntStateOf(0) }
 
     var settings by remember { mutableStateOf(store.loadSettings()) }
     val history = remember { mutableStateListOf<TransferHistoryRecord>().apply { addAll(store.loadHistory()) } }
@@ -173,6 +177,68 @@ private fun SenseiShareRoot(
     DisposableEffect(Unit) {
         onDispose {
             engine.release()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, showSplash) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && !showSplash) {
+                engine.refreshNetworkState()
+                engine.triggerDiscoveryBurst(queuedFiles.toList())
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val openWifiSettings: () -> Unit = {
+        try {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Intent(Settings.Panel.ACTION_WIFI)
+            } else {
+                Intent(Settings.ACTION_WIFI_SETTINGS)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+            } catch (_: Exception) {
+                Toast.makeText(context, "Open Wi-Fi in Settings", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val requiredHotspotPerms = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES)
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+    }
+
+    val hotspotPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val granted = result.values.any { it } || requiredHotspotPerms.any {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        }
+        if (granted) {
+            engine.startOfflineHotspot(queuedFiles.toList())
+        } else {
+            Toast.makeText(context, "Nearby Wi-Fi / Location permission is needed for Offline Hotspot", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    val startHotspotWithPerms: () -> Unit = {
+        val hasPerm = requiredHotspotPerms.any {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        }
+        if (hasPerm) {
+            engine.startOfflineHotspot(queuedFiles.toList())
+        } else {
+            hotspotPermLauncher.launch(requiredHotspotPerms)
         }
     }
 
@@ -265,21 +331,25 @@ private fun SenseiShareRoot(
     val isScanning by engine.isScanning.collectAsState()
     val activeMode by engine.activeMode.collectAsState()
     val wifiConnected by engine.wifiConnected.collectAsState()
+    val externalHotspot by engine.externalHotspotDetected.collectAsState()
     val localUrl by engine.localUrl.collectAsState()
     val hotspotCreds by engine.hotspotCredentials.collectAsState()
     val hotspotMsg by engine.hotspotStatusMessage.collectAsState()
+    val hotspotStarting by engine.hotspotStarting.collectAsState()
+    val hotspotError by engine.hotspotError.collectAsState()
     val activeTransfer by engine.activeTransfer.collectAsState()
     val incomingReq by engine.incomingRequest.collectAsState()
     val statusBanner by engine.statusBanner.collectAsState()
 
     LaunchedEffect(statusBanner) {
         if (!statusBanner.isNullOrBlank()) {
-            delay(3200)
+            delay(3600)
             engine.clearStatusBanner()
         }
     }
 
-    val sharePayload = remember(localUrl, hotspotCreds, activeMode, queuedFiles.size, settings.deviceName) {
+    val queuedTotalBytes = queuedFiles.sumOf { it.sizeBytes }
+    val sharePayload = remember(localUrl, hotspotCreds, activeMode, queuedFiles.size, queuedTotalBytes, settings.deviceName) {
         engine.buildCurrentPayload(queuedFiles.toList())
     }
 
@@ -315,7 +385,10 @@ private fun SenseiShareRoot(
                         deviceName = settings.deviceName,
                         activeMode = activeMode,
                         wifiConnected = wifiConnected,
-                        hotspotActive = hotspotCreds != null,
+                        hotspotActive = hotspotCreds != null || externalHotspot,
+                        hotspotMessage = hotspotMsg,
+                        hotspotStarting = hotspotStarting,
+                        hotspotError = hotspotError,
                         isScanning = isScanning,
                         peers = peers,
                         queuedCount = queuedFiles.size,
@@ -331,7 +404,7 @@ private fun SenseiShareRoot(
                         onSelectQuickMode = { mode ->
                             when (mode) {
                                 ShareMode.HOTSPOT -> {
-                                    engine.startOfflineHotspot(queuedFiles.toList())
+                                    startHotspotWithPerms()
                                 }
                                 ShareMode.BROWSER -> {
                                     engine.stopHotspot()
@@ -344,6 +417,7 @@ private fun SenseiShareRoot(
                                 }
                             }
                         },
+                        onOpenWifiSettings = openWifiSettings,
                         onPeerTap = { peer ->
                             if (queuedFiles.isEmpty()) {
                                 selectedTab = AppTab.SEND
@@ -366,6 +440,8 @@ private fun SenseiShareRoot(
                         activeMode = activeMode,
                         hotspotCreds = hotspotCreds,
                         hotspotMessage = hotspotMsg,
+                        hotspotStarting = hotspotStarting,
+                        hotspotError = hotspotError,
                         onPickFiles = { docPickerLauncher.launch(arrayOf("*/*")) },
                         onPickMedia = {
                             mediaPickerLauncher.launch(
@@ -382,12 +458,13 @@ private fun SenseiShareRoot(
                         },
                         onSelectMode = { mode ->
                             if (mode == ShareMode.HOTSPOT) {
-                                engine.startOfflineHotspot(queuedFiles.toList())
+                                startHotspotWithPerms()
                             } else {
                                 engine.stopHotspot()
                                 engine.startDiscoveryAndServer(queuedFiles.toList())
                             }
                         },
+                        onOpenWifiSettings = openWifiSettings,
                         onSendToPeer = { peer ->
                             engine.sendFilesToPeer(peer, queuedFiles.toList())
                         },
@@ -399,11 +476,16 @@ private fun SenseiShareRoot(
                     AppTab.RECEIVE -> ReceiveScreen(
                         deviceName = settings.deviceName,
                         cameraPermissionGranted = cameraGranted,
+                        scanPaused = activeTransfer != null,
+                        scannerResetKey = scannerResetKey,
                         onRequestCameraPermission = {
                             cameraPermLauncher.launch(Manifest.permission.CAMERA)
                         },
                         onPayloadScanned = { payload ->
                             engine.connectAndReceiveFromPayload(payload)
+                        },
+                        onWifiQrScanned = { creds ->
+                            engine.connectFromWifiQr(creds)
                         },
                         onShowMessage = { msg ->
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -517,8 +599,15 @@ private fun SenseiShareRoot(
 
             TransferProgressOverlay(
                 progress = activeTransfer,
-                onCancel = { engine.cancelActiveTransfer() },
-                onDismiss = { engine.dismissTransferOverlay() }
+                onCancel = {
+                    engine.cancelActiveTransfer()
+                    scannerResetKey++
+                },
+                onDismiss = {
+                    engine.dismissTransferOverlay()
+                    scannerResetKey++
+                },
+                onOpenWifiSettings = openWifiSettings
             )
 
             SettingsSheet(

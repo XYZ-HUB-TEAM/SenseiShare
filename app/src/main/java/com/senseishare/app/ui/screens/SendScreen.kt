@@ -56,11 +56,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,16 +85,19 @@ fun SendScreen(
     activeMode: ShareMode,
     hotspotCreds: HotspotCredentials?,
     hotspotMessage: String?,
+    hotspotStarting: Boolean = false,
+    hotspotError: Boolean = false,
     onPickFiles: () -> Unit,
     onPickMedia: () -> Unit,
     onRemoveFile: (SharedFileItem) -> Unit,
     onClearQueue: () -> Unit,
     onSelectMode: (ShareMode) -> Unit,
+    onOpenWifiSettings: () -> Unit = {},
     onSendToPeer: (NearbyPeer) -> Unit,
     onShowToast: (String) -> Unit
 ) {
     val context = LocalContext.current
-    var showWifiQr by remember(hotspotCreds) { mutableStateOf(false) }
+    var showWifiQr by remember(hotspotCreds?.ssid) { mutableStateOf(false) }
 
     val totalBytes = remember(files) { files.sumOf { it.sizeBytes } }
 
@@ -110,7 +115,7 @@ fun SendScreen(
             null
         } else {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                QrCodeGenerator.generate(qrContent, sizePx = 480)
+                QrCodeGenerator.generate(qrContent, sizePx = 560)
             }
         }
     }
@@ -238,19 +243,46 @@ fun SendScreen(
             }
         }
 
-        if (!hotspotMessage.isNullOrBlank() && activeMode == ShareMode.HOTSPOT) {
+        if (!hotspotMessage.isNullOrBlank()) {
             item {
-                Text(
-                    text = hotspotMessage,
-                    color = SenseiColors.Silver,
-                    fontSize = 12.sp,
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(SenseiColors.Graphite)
-                        .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                )
+                        .background(if (hotspotError) Color(0xFF241416) else SenseiColors.Graphite)
+                        .border(
+                            1.dp,
+                            if (hotspotError) SenseiColors.StatusError.copy(alpha = 0.45f) else SenseiColors.Hairline,
+                            RoundedCornerShape(14.dp)
+                        )
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (hotspotStarting) "⏳ $hotspotMessage" else hotspotMessage,
+                        color = if (hotspotError) Color(0xFFFFB4AB) else SenseiColors.Silver,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (hotspotError) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(SenseiColors.Titanium)
+                                .senseiBounceClick { onOpenWifiSettings() }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "WI-FI",
+                                color = SenseiColors.Obsidian,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -481,7 +513,7 @@ fun SendScreen(
                     if (bmp != null) {
                         Box(
                             modifier = Modifier
-                                .size(220.dp)
+                                .size(224.dp)
                                 .clip(RoundedCornerShape(24.dp))
                                 .background(SenseiColors.Titanium)
                                 .padding(10.dp),
@@ -490,28 +522,49 @@ fun SendScreen(
                             Image(
                                 bitmap = bmp.asImageBitmap(),
                                 contentDescription = "Sensei Share QR Code",
+                                filterQuality = FilterQuality.None,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
                     } else {
                         Box(
                             modifier = Modifier
-                                .size(200.dp)
+                                .size(204.dp)
                                 .clip(RoundedCornerShape(24.dp))
                                 .background(SenseiColors.Graphite)
-                                .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(24.dp)),
+                                .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(24.dp))
+                                .padding(16.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Starting local server…",
-                                color = SenseiColors.Pewter,
-                                fontSize = 12.sp
+                                text = when {
+                                    hotspotStarting -> "Starting offline hotspot…"
+                                    activeMode == ShareMode.HOTSPOT -> "Acquiring hotspot IP…"
+                                    else -> "Connect both phones to Wi-Fi\nor tap Offline Hotspot"
+                                },
+                                color = SenseiColors.Ash,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                if (hotspotCreds != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = if (showWifiQr) {
+                            "Scan with phone Camera or Sensei Share to join Wi-Fi"
+                        } else {
+                            "Scan with Sensei Share (or tap WI-FI QR above for Camera)"
+                        },
+                        color = SenseiColors.Pewter,
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 // Hotspot Credentials if active
                 if (hotspotCreds != null) {
@@ -531,7 +584,7 @@ fun SendScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(horizontalAlignment = Alignment.End) {
                             Text("KEY", color = SenseiColors.Pewter, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                            Text(hotspotCreds.password, color = SenseiColors.Titanium, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                            Text(hotspotCreds.password.ifBlank { "Open" }, color = SenseiColors.Titanium, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                         }
                     }
                     Spacer(modifier = Modifier.height(10.dp))

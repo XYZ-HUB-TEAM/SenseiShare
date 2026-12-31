@@ -20,7 +20,7 @@ enum class ShareMode(val badge: String, val subtitle: String) {
 
 enum class TransferDirection { SENT, RECEIVED }
 
-enum class TransferStatus { ACTIVE, COMPLETED, FAILED, CANCELLED }
+enum class TransferStatus { CONNECTING, ACTIVE, COMPLETED, FAILED, CANCELLED }
 
 data class SharedFileItem(
     val id: String = UUID.randomUUID().toString(),
@@ -53,13 +53,96 @@ data class NearbyPeer(
 data class HotspotCredentials(
     val ssid: String,
     val password: String,
-    val gatewayIp: String = "192.168.43.1"
+    val gatewayIp: String = "192.168.43.1",
+    val security: String = "wpa2"
 ) {
-    /** Standard Wi-Fi QR string so any stock camera app can connect automatically. */
+    /** Standard Wi-Fi QR string so any stock camera app (or Sensei Share) can connect automatically. */
     fun toWifiQrString(): String {
-        val escSsid = ssid.replace("\\", "\\\\").replace(";", "\\;").replace(":", "\\:")
-        val escPass = password.replace("\\", "\\\\").replace(";", "\\;").replace(":", "\\:")
-        return "WIFI:T:WPA;S:$escSsid;P:$escPass;;"
+        val escSsid = escapeWifiQr(ssid)
+        val escPass = escapeWifiQr(password)
+        val auth = when {
+            password.isBlank() || security.equals("open", ignoreCase = true) -> "nopass"
+            security.equals("wpa3", ignoreCase = true) -> "SAE"
+            else -> "WPA"
+        }
+        return if (auth == "nopass") {
+            "WIFI:T:nopass;S:$escSsid;;"
+        } else {
+            "WIFI:T:$auth;S:$escSsid;P:$escPass;;"
+        }
+    }
+
+    companion object {
+        private fun escapeWifiQr(value: String): String = value
+            .replace("\\", "\\\\")
+            .replace(";", "\\;")
+            .replace(":", "\\:")
+
+        private fun unescapeWifiQr(value: String): String {
+            val sb = StringBuilder(value.length)
+            var i = 0
+            while (i < value.length) {
+                val c = value[i]
+                if (c == '\\' && i + 1 < value.length) {
+                    sb.append(value[i + 1])
+                    i += 2
+                } else {
+                    sb.append(c)
+                    i++
+                }
+            }
+            return sb.toString()
+        }
+
+        /** Parses standard `WIFI:T:WPA;S:...;P:...;;` QR payloads (supports WPA2, WPA3/SAE, and nopass). */
+        fun parseWifiQr(raw: String): HotspotCredentials? {
+            val trimmed = raw.trim()
+            if (!trimmed.startsWith("WIFI:", ignoreCase = true)) return null
+            val body = trimmed.substring(5)
+            val fields = mutableMapOf<String, String>()
+            val token = StringBuilder()
+            var key: String? = null
+            var i = 0
+            while (i < body.length) {
+                val c = body[i]
+                when {
+                    c == '\\' && i + 1 < body.length -> {
+                        token.append(c).append(body[i + 1])
+                        i += 2
+                    }
+                    c == ':' && key == null -> {
+                        key = token.toString().uppercase()
+                        token.setLength(0)
+                        i++
+                    }
+                    c == ';' -> {
+                        if (key != null) {
+                            fields[key] = unescapeWifiQr(token.toString())
+                        }
+                        key = null
+                        token.setLength(0)
+                        i++
+                    }
+                    else -> {
+                        token.append(c)
+                        i++
+                    }
+                }
+            }
+            val ssid = fields["S"]?.takeIf { it.isNotBlank() } ?: return null
+            val pass = fields["P"].orEmpty()
+            val secRaw = fields["T"]?.uppercase().orEmpty()
+            val security = when {
+                secRaw == "NOPASS" || pass.isBlank() -> "open"
+                secRaw == "SAE" -> "wpa3"
+                else -> "wpa2"
+            }
+            return HotspotCredentials(
+                ssid = ssid,
+                password = pass,
+                security = security
+            )
+        }
     }
 }
 
@@ -75,12 +158,13 @@ data class SharePayload(
     val fileCount: Int,
     val totalBytes: Long,
     val hotspotSsid: String? = null,
-    val hotspotPassword: String? = null
+    val hotspotPassword: String? = null,
+    val hotspotSecurity: String? = null
 ) {
     fun toJsonString(): String {
         val obj = JSONObject().apply {
             put("app", "sensei_share")
-            put("v", 1)
+            put("v", 2)
             put("url", url)
             put("name", deviceName)
             put("mode", mode.name)
@@ -89,6 +173,7 @@ data class SharePayload(
             put("bytes", totalBytes)
             if (!hotspotSsid.isNullOrBlank()) put("ssid", hotspotSsid)
             if (!hotspotPassword.isNullOrBlank()) put("pass", hotspotPassword)
+            if (!hotspotSecurity.isNullOrBlank()) put("sec", hotspotSecurity)
         }
         return obj.toString()
     }
@@ -105,15 +190,19 @@ data class SharePayload(
                     if (obj.optString("app") != "sensei_share") return null
                     val modeName = obj.optString("mode", ShareMode.WIFI_LAN.name)
                     val mode = ShareMode.entries.firstOrNull { it.name == modeName } ?: ShareMode.WIFI_LAN
+                    val url = obj.optString("url").trimEnd('/')
+                    val ssid = obj.optString("ssid").takeIf { it.isNotBlank() }
+                    if (url.isBlank() && ssid == null) return null
                     SharePayload(
-                        url = obj.getString("url").trimEnd('/'),
+                        url = url,
                         deviceName = obj.optString("name", "Sensei Device"),
                         mode = mode,
                         sessionToken = obj.optString("token", ""),
                         fileCount = obj.optInt("count", 0),
                         totalBytes = obj.optLong("bytes", 0L),
-                        hotspotSsid = obj.optString("ssid").takeIf { it.isNotBlank() },
-                        hotspotPassword = obj.optString("pass").takeIf { it.isNotBlank() }
+                        hotspotSsid = ssid,
+                        hotspotPassword = obj.optString("pass").takeIf { it.isNotBlank() },
+                        hotspotSecurity = obj.optString("sec").takeIf { it.isNotBlank() }
                     )
                 } catch (_: Exception) {
                     null
@@ -166,7 +255,8 @@ data class TransferProgress(
     val status: TransferStatus = TransferStatus.ACTIVE,
     val errorMessage: String? = null,
     val verified: Boolean = false,
-    val statusNote: String? = null
+    val statusNote: String? = null,
+    val showWifiSettingsAction: Boolean = false
 ) {
     val fraction: Float
         get() = if (totalBytes <= 0L) {

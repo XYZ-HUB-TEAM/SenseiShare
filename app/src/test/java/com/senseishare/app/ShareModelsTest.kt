@@ -53,6 +53,41 @@ class ShareModelsTest {
     fun hotspotCredentials_escapesWifiQrSpecialChars() {
         val creds = HotspotCredentials(ssid = "Sensei:Net;1", password = "p@ss\\word;!")
         assertEquals("WIFI:T:WPA;S:Sensei\\:Net\\;1;P:p@ss\\\\word\\;!;;", creds.toWifiQrString())
+
+        val parsed = HotspotCredentials.parseWifiQr(creds.toWifiQrString())
+        assertNotNull(parsed)
+        assertEquals("Sensei:Net;1", parsed!!.ssid)
+        assertEquals("p@ss\\word;!", parsed.password)
+        assertEquals("wpa2", parsed.security)
+
+        val wpa3 = HotspotCredentials(ssid = "AndroidShare_99", password = "secret-password", security = "wpa3")
+        assertEquals("WIFI:T:SAE;S:AndroidShare_99;P:secret-password;;", wpa3.toWifiQrString())
+        assertEquals("wpa3", HotspotCredentials.parseWifiQr(wpa3.toWifiQrString())?.security)
+
+        val open = HotspotCredentials(ssid = "SenseiOpen", password = "", security = "open")
+        assertEquals("WIFI:T:nopass;S:SenseiOpen;;", open.toWifiQrString())
+        assertEquals("open", HotspotCredentials.parseWifiQr(open.toWifiQrString())?.security)
+        assertNull(HotspotCredentials.parseWifiQr("https://example.com"))
+    }
+
+    @Test
+    fun sharePayload_roundTripsSecurityAndAllowsSsidWithoutUrl() {
+        val original = SharePayload(
+            url = "http://192.168.187.1:47561",
+            deviceName = "OnePlus 12",
+            mode = ShareMode.HOTSPOT,
+            sessionToken = "xyz",
+            fileCount = 2,
+            totalBytes = 4096L,
+            hotspotSsid = "AndroidShare_1234",
+            hotspotPassword = "pass-value",
+            hotspotSecurity = "wpa3"
+        )
+        val parsed = SharePayload.parse(original.toJsonString())
+        assertNotNull(parsed)
+        assertEquals("wpa3", parsed!!.hotspotSecurity)
+        assertEquals("AndroidShare_1234", parsed.hotspotSsid)
+        assertEquals("http://192.168.187.1:47561", parsed.url)
     }
 
     @Test
