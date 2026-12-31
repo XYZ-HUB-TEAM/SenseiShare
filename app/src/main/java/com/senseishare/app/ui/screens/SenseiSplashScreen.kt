@@ -52,12 +52,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.senseishare.app.R
 import com.senseishare.app.theme.SenseiColors
+import com.senseishare.app.theme.SenseiFontFamily
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -73,14 +73,10 @@ private data class MistSpeck(
 )
 
 /**
- * Refined 5.0-second Obsidian Splash Screen for Sensei Share:
- * - Soft breathing ambient charcoal spotlight + serene rising silver mist specks
- * - Precision watch-dial hairline arc & compass ticks tracing smoothly around the emblem
- * - Crisp brushed-titanium logo settling in with calm halo ripple + two subtle light sheens
- * - "Sensei Share" title + expanding hairline rule + "DIRECT • VERIFIED • OFFLINE"
- * - Three understated capability chips ("Wi-Fi LAN", "Hotspot", "ZIP & QR")
- * - Bottom slim progress bar with live glowing tip, percentage & cross-fading status text
- * - Subtle top-right "Skip" capsule (or tap anywhere) + silky-smooth dissolve onto Main Page
+ * Refined 5.0-second Obsidian Splash Screen for Sensei Share.
+ * Compass ring, 24 dial ticks, ripple halos, ambient glow, AND the metallic emblem
+ * all share ONE centered 220dp stage Box so they stay mathematically dead-center
+ * on every Android screen height, density, notch, and font scale.
  */
 @Composable
 fun SenseiSplashScreen(
@@ -97,7 +93,7 @@ fun SenseiSplashScreen(
     val sheen1 = remember { Animatable(-0.6f) }
     val sheen2 = remember { Animatable(-0.6f) }
     val titleAlpha = remember { Animatable(0f) }
-    val titleLift = remember { Animatable(18f) }
+    val titleLift = remember { Animatable(16f) }
     val dividerProgress = remember { Animatable(0f) }
     val tagAlpha = remember { Animatable(0f) }
     val chip1 = remember { Animatable(0f) }
@@ -135,12 +131,9 @@ fun SenseiSplashScreen(
     LaunchedEffect(Unit) {
         onExitProgress(0f)
         coroutineScope {
-            // Serene ambient drift across the entire 5 seconds
             launch {
                 mistTime.animateTo(1f, tween(durationMillis = 5000, easing = LinearEasing))
             }
-
-            // Stage 1: Soft obsidian aura + skip button + precision dial arc (0.0s - 1.5s)
             launch {
                 glowAlpha.animateTo(1f, tween(durationMillis = 1000, easing = FastOutSlowInEasing))
             }
@@ -152,8 +145,6 @@ fun SenseiSplashScreen(
                 delay(200)
                 dialArc.animateTo(1f, tween(durationMillis = 1550, easing = smoothCurve))
             }
-
-            // Stage 2: Logo emblem settles cleanly + calm ripple halos + first light sheen
             launch {
                 delay(420)
                 logoAlpha.animateTo(1f, tween(durationMillis = 680, easing = smoothCurve))
@@ -174,13 +165,10 @@ fun SenseiSplashScreen(
                 delay(980)
                 sheen1.animateTo(1.6f, tween(durationMillis = 920, easing = FastOutSlowInEasing))
             }
-            // Second refined shimmer as engine signals ready
             launch {
                 delay(3250)
                 sheen2.animateTo(1.6f, tween(durationMillis = 900, easing = FastOutSlowInEasing))
             }
-
-            // Stage 3: Typography + expanding hairline divider + tagline
             launch {
                 delay(1150)
                 titleAlpha.animateTo(1f, tween(durationMillis = 640, easing = smoothCurve))
@@ -197,8 +185,6 @@ fun SenseiSplashScreen(
                 delay(1750)
                 tagAlpha.animateTo(1f, tween(durationMillis = 600, easing = smoothCurve))
             }
-
-            // Stage 4: Staggered minimalist capability chips (2.15s - 2.9s)
             launch {
                 delay(2150)
                 chip1.animateTo(1f, tween(durationMillis = 480, easing = smoothCurve))
@@ -211,8 +197,6 @@ fun SenseiSplashScreen(
                 delay(2490)
                 chip3.animateTo(1f, tween(durationMillis = 480, easing = smoothCurve))
             }
-
-            // Stage 5: Bottom slim progress track & cross-fading engine boot labels (0.7s - 4.4s)
             launch {
                 delay(650)
                 footerAlpha.animateTo(1f, tween(durationMillis = 500))
@@ -235,7 +219,6 @@ fun SenseiSplashScreen(
         }
     }
 
-    // Separate timeline trigger so exit begins smoothly at 4.48s (finishes right at 5.00s)
     LaunchedEffect("exitTrigger") {
         delay(4480)
         exitProgress.animateTo(
@@ -264,30 +247,12 @@ fun SenseiSplashScreen(
                 onFinished()
             }
     ) {
-        // Serene obsidian backdrop: ambient spotlight + drifting bokeh specks + delicate dial arc
+        // Fullscreen ambient mist particles & soft backdrop vignette
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = (1f - exit).coerceIn(0f, 1f) }
         ) {
-            val centerPt = Offset(size.width * 0.5f, size.height * 0.41f)
-
-            // Soft velvet radial studio glow
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFF23232B).copy(alpha = 0.68f * glowAlpha.value),
-                        Color(0xFF101015).copy(alpha = 0.34f * glowAlpha.value),
-                        Color.Transparent
-                    ),
-                    center = centerPt,
-                    radius = size.minDimension * 0.64f
-                ),
-                center = centerPt,
-                radius = size.minDimension * 0.72f
-            )
-
-            // Serene rising silver mist particles
             mistSpecks.forEach { speck ->
                 val yNorm = (speck.startYFrac - mistTime.value * speck.driftSpeed + 1f) % 1f
                 val px = size.width * speck.xFrac + sin((mistTime.value * 6f + speck.startYFrac * 10f).toDouble()).toFloat() * 8.dp.toPx()
@@ -302,77 +267,6 @@ fun SenseiSplashScreen(
                     radius = speck.radiusDp.dp.toPx(),
                     center = Offset(px, py)
                 )
-            }
-
-            // Calm expanding ripple halos behind the emblem
-            if (halo1.value > 0f && halo1.value < 1f) {
-                val p = halo1.value
-                drawCircle(
-                    color = Color.White.copy(alpha = (1f - p) * 0.24f),
-                    radius = 64.dp.toPx() + p * 86.dp.toPx(),
-                    center = centerPt,
-                    style = Stroke(width = (1.3f * (1f - p * 0.5f)).dp.toPx())
-                )
-            }
-            if (halo2.value > 0f && halo2.value < 1f) {
-                val p = halo2.value
-                drawCircle(
-                    color = SenseiColors.Silver.copy(alpha = (1f - p) * 0.18f),
-                    radius = 64.dp.toPx() + p * 108.dp.toPx(),
-                    center = centerPt,
-                    style = Stroke(width = (1.1f * (1f - p * 0.5f)).dp.toPx())
-                )
-            }
-
-            // Precision hairline compass ring & watch-dial ticks tracing around the emblem
-            val dialRadius = 86.dp.toPx()
-            val arcSweep = 360f * dialArc.value
-            if (arcSweep > 1f) {
-                drawArc(
-                    color = Color.White.copy(alpha = 0.08f * dialArc.value),
-                    startAngle = -90f,
-                    sweepAngle = arcSweep,
-                    useCenter = false,
-                    topLeft = Offset(centerPt.x - dialRadius, centerPt.y - dialRadius),
-                    size = Size(dialRadius * 2f, dialRadius * 2f),
-                    style = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round)
-                )
-                // Active soft brighter quadrant trail
-                val outerR = dialRadius + 10.dp.toPx()
-                drawArc(
-                    color = Color.White.copy(alpha = 0.20f * dialArc.value),
-                    startAngle = -90f,
-                    sweepAngle = (90f * barProgress.value).coerceAtLeast(18f * dialArc.value),
-                    useCenter = false,
-                    topLeft = Offset(centerPt.x - outerR, centerPt.y - outerR),
-                    size = Size(outerR * 2f, outerR * 2f),
-                    style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
-                )
-            }
-
-            // Subtle luxury dial tick marks (24 ticks)
-            val tickAlpha = dialArc.value * 0.16f
-            if (tickAlpha > 0.01f) {
-                val tickInner = 94.dp.toPx()
-                for (i in 0 until 24) {
-                    val threshold = i / 24f
-                    if (dialArc.value < threshold) continue
-                    val deg = -90.0 + i * 15.0
-                    val rad = Math.toRadians(deg)
-                    val isMajor = i % 6 == 0
-                    val tickOuter = tickInner + (if (isMajor) 7.dp.toPx() else 3.5.dp.toPx())
-                    val sx = centerPt.x + (cos(rad) * tickInner).toFloat()
-                    val sy = centerPt.y + (sin(rad) * tickInner).toFloat()
-                    val ex = centerPt.x + (cos(rad) * tickOuter).toFloat()
-                    val ey = centerPt.y + (sin(rad) * tickOuter).toFloat()
-                    drawLine(
-                        color = Color.White.copy(alpha = if (isMajor) tickAlpha * 1.9f else tickAlpha),
-                        start = Offset(sx, sy),
-                        end = Offset(ex, ey),
-                        strokeWidth = (if (isMajor) 1.2f else 0.7f).dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
             }
         }
 
@@ -390,93 +284,182 @@ fun SenseiSplashScreen(
                     onExitProgress(1f)
                     onFinished()
                 }
-                .padding(horizontal = 13.dp, vertical = 6.dp)
+                .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
             Text(
                 text = "Skip",
+                fontFamily = SenseiFontFamily,
                 color = SenseiColors.Ash,
-                fontSize = 11.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium
             )
         }
 
-        // Center Brand Lockup: Emblem + Title + Divider + Tagline + Capability Chips
+        // Center Brand Lockup
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .align(Alignment.Center)
-                .padding(bottom = 52.dp)
+                .padding(bottom = 44.dp)
                 .graphicsLayer {
                     alpha = contentAlpha
                     translationY = -exit * 34f
                 }
         ) {
+            // SHARED 236dp CENTERED STAGE: glow, ripples, dial ring, 24 ticks, and logo share exact center!
             Box(
-                modifier = Modifier
-                    .size(118.dp)
-                    .graphicsLayer {
-                        alpha = logoAlpha.value
-                        val s = logoScale.value * (1f - exit * 0.12f)
-                        scaleX = s
-                        scaleY = s
-                        compositingStrategy = CompositingStrategy.Offscreen
-                    },
+                modifier = Modifier.size(236.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.sensei_emblem_transparent),
-                    contentDescription = "Sensei Share Logo",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                )
-                // First light sheen sweep (~1.0s)
-                if (sheen1.value in -0.5f..1.5f) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val sx = size.width * sheen1.value
-                        drawRect(
-                            brush = Brush.linearGradient(
-                                colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.48f), Color.Transparent),
-                                start = Offset(sx - size.width * 0.22f, 0f),
-                                end = Offset(sx + size.width * 0.22f, size.height)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val c = center
+
+                    // Soft radial charcoal glow locked to logo center
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFF25252F).copy(alpha = 0.72f * glowAlpha.value),
+                                Color(0xFF101016).copy(alpha = 0.34f * glowAlpha.value),
+                                Color.Transparent
                             ),
-                            blendMode = BlendMode.SrcAtop
+                            center = c,
+                            radius = size.minDimension * 0.56f
+                        ),
+                        center = c,
+                        radius = size.minDimension * 0.56f
+                    )
+
+                    // Calm expanding ripple halos locked to logo center
+                    if (halo1.value > 0f && halo1.value < 1f) {
+                        val p = halo1.value
+                        drawCircle(
+                            color = Color.White.copy(alpha = (1f - p) * 0.24f),
+                            radius = 52.dp.toPx() + p * 60.dp.toPx(),
+                            center = c,
+                            style = Stroke(width = (1.25f * (1f - p * 0.45f)).dp.toPx())
                         )
                     }
-                }
-                // Second gentle ready gleam (~3.3s)
-                if (sheen2.value in -0.5f..1.5f) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val sx = size.width * sheen2.value
-                        drawRect(
-                            brush = Brush.linearGradient(
-                                colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.34f), Color.Transparent),
-                                start = Offset(sx - size.width * 0.22f, 0f),
-                                end = Offset(sx + size.width * 0.22f, size.height)
-                            ),
-                            blendMode = BlendMode.SrcAtop
+                    if (halo2.value > 0f && halo2.value < 1f) {
+                        val p = halo2.value
+                        drawCircle(
+                            color = SenseiColors.Silver.copy(alpha = (1f - p) * 0.18f),
+                            radius = 52.dp.toPx() + p * 66.dp.toPx(),
+                            center = c,
+                            style = Stroke(width = (1.05f * (1f - p * 0.45f)).dp.toPx())
                         )
+                    }
+
+                    // Precision hairline compass ring locked to logo center
+                    val dialRadius = 82.dp.toPx()
+                    val arcSweep = 360f * dialArc.value
+                    if (arcSweep > 1f) {
+                        drawArc(
+                            color = Color.White.copy(alpha = 0.09f * dialArc.value),
+                            startAngle = -90f,
+                            sweepAngle = arcSweep,
+                            useCenter = false,
+                            topLeft = Offset(c.x - dialRadius, c.y - dialRadius),
+                            size = Size(dialRadius * 2f, dialRadius * 2f),
+                            style = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                        val outerR = dialRadius + 9.dp.toPx()
+                        drawArc(
+                            color = Color.White.copy(alpha = 0.22f * dialArc.value),
+                            startAngle = -90f,
+                            sweepAngle = (90f * barProgress.value).coerceAtLeast(18f * dialArc.value),
+                            useCenter = false,
+                            topLeft = Offset(c.x - outerR, c.y - outerR),
+                            size = Size(outerR * 2f, outerR * 2f),
+                            style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+
+                    // 24 watch-dial tick marks radiating from exact logo center
+                    val tickAlpha = dialArc.value * 0.17f
+                    if (tickAlpha > 0.01f) {
+                        val tickInner = 91.dp.toPx()
+                        for (i in 0 until 24) {
+                            if (dialArc.value < i / 24f) continue
+                            val rad = Math.toRadians(-90.0 + i * 15.0)
+                            val isMajor = i % 6 == 0
+                            val tickOuter = tickInner + (if (isMajor) 7.dp.toPx() else 3.5.dp.toPx())
+                            drawLine(
+                                color = Color.White.copy(alpha = if (isMajor) tickAlpha * 1.9f else tickAlpha),
+                                start = Offset(c.x + (cos(rad) * tickInner).toFloat(), c.y + (sin(rad) * tickInner).toFloat()),
+                                end = Offset(c.x + (cos(rad) * tickOuter).toFloat(), c.y + (sin(rad) * tickOuter).toFloat()),
+                                strokeWidth = (if (isMajor) 1.2f else 0.7f).dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                        }
+                    }
+                }
+
+                // Brushed-titanium logo emblem locked dead-center inside the 236dp stage
+                Box(
+                    modifier = Modifier
+                        .size(110.dp)
+                        .graphicsLayer {
+                            alpha = logoAlpha.value
+                            val s = logoScale.value * (1f - exit * 0.12f)
+                            scaleX = s
+                            scaleY = s
+                            compositingStrategy = CompositingStrategy.Offscreen
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.sensei_emblem_transparent),
+                        contentDescription = "Sensei Share Logo",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (sheen1.value in -0.5f..1.5f) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val sx = size.width * sheen1.value
+                            drawRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.48f), Color.Transparent),
+                                    start = Offset(sx - size.width * 0.22f, 0f),
+                                    end = Offset(sx + size.width * 0.22f, size.height)
+                                ),
+                                blendMode = BlendMode.SrcAtop
+                            )
+                        }
+                    }
+                    if (sheen2.value in -0.5f..1.5f) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val sx = size.width * sheen2.value
+                            drawRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.34f), Color.Transparent),
+                                    start = Offset(sx - size.width * 0.22f, 0f),
+                                    end = Offset(sx + size.width * 0.22f, size.height)
+                                ),
+                                blendMode = BlendMode.SrcAtop
+                            )
+                        }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(54.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Text(
                 text = "Sensei Share",
+                fontFamily = SenseiFontFamily,
                 color = SenseiColors.Titanium,
-                fontSize = 27.sp,
+                fontSize = 26.sp,
                 fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.8.sp,
+                letterSpacing = (-0.3).sp,
                 modifier = Modifier.graphicsLayer {
                     alpha = titleAlpha.value
                     translationY = titleLift.value
                 }
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            // Expanding hairline divider with subtle center pearl dot
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
@@ -484,13 +467,9 @@ fun SenseiSplashScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .width((46f * dividerProgress.value).dp)
+                        .width((44f * dividerProgress.value).dp)
                         .height(0.8.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(Color.Transparent, Color(0x55FFFFFF))
-                            )
-                        )
+                        .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0x55FFFFFF))))
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Box(
@@ -502,33 +481,29 @@ fun SenseiSplashScreen(
                 Spacer(modifier = Modifier.width(6.dp))
                 Box(
                     modifier = Modifier
-                        .width((46f * dividerProgress.value).dp)
+                        .width((44f * dividerProgress.value).dp)
                         .height(0.8.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(Color(0x55FFFFFF), Color.Transparent)
-                            )
-                        )
+                        .background(Brush.horizontalGradient(listOf(Color(0x55FFFFFF), Color.Transparent)))
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(11.dp))
 
             Text(
-                text = "DIRECT  •  VERIFIED  •  OFFLINE",
-                color = SenseiColors.Pewter,
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace,
-                letterSpacing = 2.4.sp,
+                text = "Direct  •  Verified  •  Offline",
+                fontFamily = SenseiFontFamily,
+                color = SenseiColors.Ash,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Normal,
+                letterSpacing = 0.6.sp,
                 modifier = Modifier.graphicsLayer {
                     alpha = tagAlpha.value
                     translationY = (1f - tagAlpha.value) * 8f
                 }
             )
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
-            // Three understated glass capability chips
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SplashChip("Wi-Fi LAN", chip1.value)
                 SplashChip("Hotspot", chip2.value)
@@ -536,13 +511,13 @@ fun SenseiSplashScreen(
             }
         }
 
-        // Bottom Engine Boot Sequence: Status Text + Percentage + Slim Glowing Progress Bar
+        // Bottom Engine Boot Progress Rail
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 42.dp)
-                .padding(bottom = 52.dp)
+                .padding(horizontal = 38.dp)
+                .padding(bottom = 50.dp)
                 .graphicsLayer {
                     alpha = (footerAlpha.value * contentAlpha).coerceIn(0f, 1f)
                     translationY = exit * 16f
@@ -559,9 +534,7 @@ fun SenseiSplashScreen(
                         modifier = Modifier
                             .size(5.dp)
                             .clip(CircleShape)
-                            .background(
-                                if (statusIndex == 3) SenseiColors.StatusReady else SenseiColors.Silver
-                            )
+                            .background(if (statusIndex == 3) SenseiColors.StatusReady else SenseiColors.Silver)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     AnimatedContent(
@@ -574,8 +547,9 @@ fun SenseiSplashScreen(
                     ) { label ->
                         Text(
                             text = label,
+                            fontFamily = SenseiFontFamily,
                             color = SenseiColors.Ash,
-                            fontSize = 11.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -583,15 +557,15 @@ fun SenseiSplashScreen(
 
                 Text(
                     text = "$pct%",
+                    fontFamily = SenseiFontFamily,
                     color = SenseiColors.Pewter,
-                    fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
                 )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Slim obsidian progress rail with bright leading tip
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -606,24 +580,20 @@ fun SenseiSplashScreen(
                         .clip(RoundedCornerShape(50))
                         .background(
                             Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color(0xFF3F3F48),
-                                    Color(0xFFD4D4D8),
-                                    Color(0xFFFFFFFF)
-                                )
+                                listOf(Color(0xFF3F3F48), Color(0xFFD4D4D8), Color(0xFFFFFFFF))
                             )
                         )
                 )
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "SENSEI ENGINE v2.0  •  TAP TO SKIP",
+                text = "Tap anywhere to skip",
+                fontFamily = SenseiFontFamily,
                 color = SenseiColors.Smoke,
-                fontSize = 8.5.sp,
-                fontFamily = FontFamily.Monospace,
-                letterSpacing = 1.6.sp
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Normal
             )
         }
     }
@@ -644,10 +614,10 @@ private fun SplashChip(text: String, progress: Float) {
     ) {
         Text(
             text = text,
+            fontFamily = SenseiFontFamily,
             color = SenseiColors.Silver,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 0.4.sp
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium
         )
     }
 }

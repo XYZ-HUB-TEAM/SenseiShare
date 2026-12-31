@@ -364,6 +364,9 @@ private fun SenseiShareRoot(
                                 engine.sendFilesToPeer(peer, queuedFiles.toList())
                             }
                         },
+                        onRefreshRadar = {
+                            engine.triggerDiscoveryBurst(queuedFiles.toList())
+                        },
                         onOpenHistory = { selectedTab = AppTab.HISTORY },
                         onOpenSettings = { showSettings = true }
                     )

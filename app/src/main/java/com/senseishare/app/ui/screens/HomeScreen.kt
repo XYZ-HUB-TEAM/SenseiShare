@@ -33,7 +33,9 @@ import androidx.compose.material.icons.rounded.ArrowOutward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiTethering
@@ -41,6 +43,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,7 +53,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,19 +63,14 @@ import com.senseishare.app.model.ShareMode
 import com.senseishare.app.model.TransferDirection
 import com.senseishare.app.model.TransferHistoryRecord
 import com.senseishare.app.theme.SenseiColors
+import com.senseishare.app.theme.SenseiFontFamily
 import com.senseishare.app.ui.components.SenseiMetallicMark
 import com.senseishare.app.ui.components.rememberBreathingFloat
 import com.senseishare.app.ui.components.senseiBounceClick
 import com.senseishare.app.ui.components.senseiEntrance
 
 /**
- * Clean, calm, flagship obsidian Home screen for Sensei Share:
- * - Matte obsidian backdrop with subtle ambient top glow (zero visual clutter)
- * - Clean header with logo mark, device status dot & Settings button
- * - Slim segmented mode pill (Wi-Fi | Hotspot | Web Link)
- * - Sculptural obsidian emblem pedestal with one gentle pulsing readiness halo
- * - Balanced Send / Receive action cards
- * - Compact horizontal Nearby Rail & Last-Drop / Telemetry bar
+ * Clean, calm, flagship obsidian Home screen for Sensei Share.
  */
 @Composable
 fun HomeScreen(
@@ -87,10 +86,17 @@ fun HomeScreen(
     onReceiveClick: () -> Unit,
     onSelectQuickMode: (ShareMode) -> Unit,
     onPeerTap: (NearbyPeer) -> Unit,
+    onRefreshRadar: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val haloBreath = rememberBreathingFloat(min = 0.96f, max = 1.14f, durationMillis = 2800)
+    var refreshSpinTarget by remember { mutableFloatStateOf(0f) }
+    val refreshAngle by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = refreshSpinTarget,
+        animationSpec = tween(durationMillis = 580),
+        label = "refreshSpin"
+    )
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Calm matte obsidian stage with single soft radial top glow
@@ -451,125 +457,259 @@ fun HomeScreen(
                 }
             }
 
-            // 5. Compact Horizontal Nearby Devices Rail
+            // 5. Redesigned Full-Width Nearby Devices Card (zero clipping, real Refresh Radar)
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .senseiEntrance(delayMillis = 160, offsetYDp = 16f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .senseiEntrance(delayMillis = 160, offsetYDp = 14f)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color(0xFF0F0F13))
+                        .border(0.8.dp, Color(0x1EFFFFFF), RoundedCornerShape(24.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "NEARBY DEVICES",
-                            color = SenseiColors.Pewter,
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            letterSpacing = 1.6.sp
-                        )
-                        Text(
-                            text = if (peers.isEmpty()) "Listening…" else "${peers.size} found",
-                            color = SenseiColors.Ash,
-                            fontSize = 11.sp
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            peers.isNotEmpty() -> SenseiColors.StatusReady
+                                            isScanning || hotspotActive -> SenseiColors.Silver
+                                            else -> SenseiColors.Smoke
+                                        }
+                                    )
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Nearby devices",
+                                fontFamily = SenseiFontFamily,
+                                color = SenseiColors.Titanium,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (peers.isEmpty()) "Scanning" else "${peers.size} found",
+                                fontFamily = SenseiFontFamily,
+                                color = SenseiColors.Pewter,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Normal
+                            )
+                        }
+
+                        // Tactile Refresh Radar button (fires instant UDP beacon burst)
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF1A1A20))
+                                .border(0.75.dp, Color(0x1EFFFFFF), CircleShape)
+                                .senseiBounceClick(scaleDown = 0.90f) {
+                                    refreshSpinTarget += 360f
+                                    onRefreshRadar()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh radar",
+                                tint = SenseiColors.Silver,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .graphicsLayer { rotationZ = refreshAngle }
+                            )
+                        }
                     }
 
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        item {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .width(62.dp)
-                                    .senseiBounceClick { onReceiveClick() }
+                    if (peers.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF15151A))
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(48.dp)
+                                        .size(40.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFF131317))
-                                        .border(0.8.dp, Color(0x22FFFFFF), CircleShape),
+                                        .background(Color(0xFF1E1E25))
+                                        .border(0.75.dp, Color(0x20FFFFFF), CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Radar,
-                                        contentDescription = "Radar",
+                                        contentDescription = null,
                                         tint = SenseiColors.Silver,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = "Radar",
-                                    color = SenseiColors.Ash,
-                                    fontSize = 10.5.sp
-                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "No phones spotted yet",
+                                        fontFamily = SenseiFontFamily,
+                                        color = SenseiColors.Titanium,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "Keep Sensei Share open on both phones over the same Wi-Fi, or use QR / Hotspot.",
+                                        fontFamily = SenseiFontFamily,
+                                        color = SenseiColors.Pewter,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.sp
+                                    )
+                                }
                             }
-                        }
 
-                        if (peers.isEmpty()) {
-                            item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Row(
                                     modifier = Modifier
-                                        .height(48.dp)
-                                        .clip(RoundedCornerShape(24.dp))
-                                        .background(Color(0xFF101014))
-                                        .border(0.8.dp, Color(0x16FFFFFF), RoundedCornerShape(24.dp))
-                                        .padding(horizontal = 16.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .weight(1f)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xFF22222A))
+                                        .border(0.75.dp, Color(0x1EFFFFFF), RoundedCornerShape(12.dp))
+                                        .senseiBounceClick { onSendClick() },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
                                 ) {
-                                    Text(
-                                        text = "Open Sensei Share on nearby phone or use QR / Web Link",
-                                        color = SenseiColors.Pewter,
-                                        fontSize = 11.sp,
-                                        maxLines = 1
+                                    Icon(
+                                        imageVector = Icons.Rounded.QrCode2,
+                                        contentDescription = null,
+                                        tint = SenseiColors.Titanium,
+                                        modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Show QR",
+                                        fontFamily = SenseiFontFamily,
+                                        color = SenseiColors.Titanium,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xFF1A1A20))
+                                        .border(0.75.dp, Color(0x16FFFFFF), RoundedCornerShape(12.dp))
+                                        .senseiBounceClick { onReceiveClick() },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.ArrowOutward,
+                                        imageVector = Icons.Rounded.ArrowDownward,
                                         contentDescription = null,
-                                        tint = SenseiColors.Smoke,
-                                        modifier = Modifier.size(13.dp)
+                                        tint = SenseiColors.Silver,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Scan QR",
+                                        fontFamily = SenseiFontFamily,
+                                        color = SenseiColors.Silver,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
                                     )
                                 }
                             }
-                        } else {
-                            items(peers, key = { it.id }) { peer ->
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            peers.forEach { peer ->
+                                Row(
                                     modifier = Modifier
-                                        .width(70.dp)
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xFF16161C))
+                                        .border(0.75.dp, Color(0x1CFFFFFF), RoundedCornerShape(16.dp))
                                         .senseiBounceClick { onPeerTap(peer) }
+                                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    Box(modifier = Modifier.size(40.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF25252E))
+                                                .border(0.75.dp, Color(0x28FFFFFF), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = peer.name.take(1).uppercase(),
+                                                fontFamily = SenseiFontFamily,
+                                                color = SenseiColors.Titanium,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF16161C))
+                                                .padding(1.5.dp)
+                                                .clip(CircleShape)
+                                                .background(SenseiColors.StatusReady)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = peer.name,
+                                            fontFamily = SenseiFontFamily,
+                                            color = SenseiColors.Titanium,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${peer.host}  •  ${if (peer.mode == ShareMode.HOTSPOT) "Hotspot" else "Wi-Fi"}",
+                                            fontFamily = SenseiFontFamily,
+                                            color = SenseiColors.Pewter,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                     Box(
                                         modifier = Modifier
-                                            .size(48.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF23232A))
-                                            .border(0.9.dp, Color(0x36FFFFFF), CircleShape),
-                                        contentAlignment = Alignment.Center
+                                            .clip(RoundedCornerShape(50))
+                                            .background(SenseiColors.Titanium)
+                                            .padding(horizontal = 13.dp, vertical = 6.dp)
                                     ) {
                                         Text(
-                                            text = peer.name.take(1).uppercase(),
-                                            color = SenseiColors.Titanium,
-                                            fontSize = 17.sp,
+                                            text = "Send",
+                                            fontFamily = SenseiFontFamily,
+                                            color = SenseiColors.Obsidian,
+                                            fontSize = 11.5.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = peer.name,
-                                        color = SenseiColors.Titanium,
-                                        fontSize = 10.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
                                 }
                             }
                         }
@@ -642,11 +782,11 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CleanMetaChip("VERIFY", "CRC32")
+                        CleanMetaChip("Verify", "CRC32")
                         CleanMetaDivider()
-                        CleanMetaChip("RESUME", "RANGE HTTP")
+                        CleanMetaChip("Resume", "Range HTTP")
                         CleanMetaDivider()
-                        CleanMetaChip("ARCHIVE", "AUTO ZIP")
+                        CleanMetaChip("Archive", "Auto ZIP")
                     }
                 }
             }
@@ -659,18 +799,18 @@ private fun CleanMetaChip(label: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = label,
-            color = SenseiColors.Smoke,
-            fontSize = 8.5.sp,
-            fontFamily = FontFamily.Monospace,
-            letterSpacing = 1.4.sp
+            fontFamily = SenseiFontFamily,
+            color = SenseiColors.Pewter,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Normal
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = value,
+            fontFamily = SenseiFontFamily,
             color = SenseiColors.Silver,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            fontFamily = FontFamily.Monospace
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium
         )
     }
 }

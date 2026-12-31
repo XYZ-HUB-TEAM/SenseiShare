@@ -205,6 +205,38 @@ class HybridShareManager(
         }
     }
 
+    /**
+     * Immediately sends a fresh UDP beacon burst to discover peers on the local Wi-Fi subnet.
+     */
+    fun triggerDiscoveryBurst(files: List<SharedFileItem>) {
+        refreshNetworkState()
+        if (!_serverRunning.value || !_isScanning.value) {
+            startDiscoveryAndServer(files)
+            return
+        }
+        val activePort = server.port
+        if (activePort <= 0) return
+        scope.launch(Dispatchers.IO) {
+            val socket = try { DatagramSocket().apply { broadcast = true } } catch (_: Exception) { return@launch }
+            try {
+                val payload = buildUdpPacketJson("beacon", activePort)
+                val targets = listOf(NetworkUtils.getBroadcastAddress(), "255.255.255.255").distinct()
+                repeat(2) {
+                    targets.forEach { target ->
+                        try {
+                            val addr = InetAddress.getByName(target)
+                            socket.send(DatagramPacket(payload, payload.size, addr, UDP_DISCOVERY_PORT))
+                        } catch (_: Exception) {
+                        }
+                    }
+                    delay(180L)
+                }
+            } finally {
+                socket.close()
+            }
+        }
+    }
+
     fun buildCurrentPayload(files: List<SharedFileItem>): SharePayload? {
         val url = _localUrl.value ?: return null
         val creds = _hotspotCredentials.value
