@@ -440,9 +440,39 @@ private fun SenseiShareRoot(
                                 Toast.makeText(context, "File unavailable", Toast.LENGTH_SHORT).show()
                             }
                         },
+                        onResendRecord = { rec ->
+                            val uriStr = rec.localUriString
+                            if (uriStr != null) {
+                                val item = SharedFileItem(
+                                    uriString = uriStr,
+                                    name = rec.fileName,
+                                    sizeBytes = rec.sizeBytes,
+                                    mimeType = rec.mimeType
+                                )
+                                if (queuedFiles.none { it.uriString == item.uriString }) {
+                                    queuedFiles.add(item)
+                                }
+                                engine.startDiscoveryAndServer(queuedFiles.toList())
+                                selectedTab = AppTab.SEND
+                            } else {
+                                Toast.makeText(context, "Original file unavailable", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onDeleteRecord = { rec ->
+                            history.remove(rec)
+                            store.saveHistory(history.toList())
+                        },
                         onClearHistory = {
                             history.clear()
                             store.saveHistory(emptyList())
+                        },
+                        onSendClick = {
+                            engine.startDiscoveryAndServer(queuedFiles.toList())
+                            selectedTab = AppTab.SEND
+                        },
+                        onReceiveClick = {
+                            engine.startDiscoveryAndServer(queuedFiles.toList())
+                            selectedTab = AppTab.RECEIVE
                         }
                     )
                 }
