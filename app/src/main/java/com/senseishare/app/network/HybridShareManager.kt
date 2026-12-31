@@ -40,6 +40,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -108,6 +110,9 @@ class HybridShareManager(
     private val _wifiConnected = MutableStateFlow(NetworkUtils.isConnectedToWifi(context))
     val wifiConnected: StateFlow<Boolean> = _wifiConnected.asStateFlow()
 
+    private val _isSubnetProbing = MutableStateFlow(false)
+    val isSubnetProbing: StateFlow<Boolean> = _isSubnetProbing.asStateFlow()
+
     private val _activeTransfer = MutableStateFlow<TransferProgress?>(null)
     val activeTransfer: StateFlow<TransferProgress?> = _activeTransfer.asStateFlow()
 
@@ -133,6 +138,7 @@ class HybridShareManager(
     private var wifiMonitorCallback: ConnectivityManager.NetworkCallback? = null
     private var udpListenJob: Job? = null
     private var udpBroadcastJob: Job? = null
+    private var subnetProbeJob: Job? = null
     private var hotspotIpPollJob: Job? = null
     private var hotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
     private var peerNetworkCallback: ConnectivityManager.NetworkCallback? = null
@@ -143,6 +149,7 @@ class HybridShareManager(
         scope = scope,
         deviceNameProvider = { settingsProvider().deviceName },
         autoAcceptProvider = { settingsProvider().autoAcceptSameWifi },
+        deviceIdProvider = { deviceId },
         onTransferProgress = { sent, peerName, fileName, idx, total, done, size, bps ->
             updateProgress(
                 direction = if (sent) TransferDirection.SENT else TransferDirection.RECEIVED,
@@ -281,17 +288,100 @@ class HybridShareManager(
     }
 
     /**
-     * Immediately sends a fresh UDP beacon burst across ALL active Wi-Fi / Hotspot interfaces.
+     * Immediately sends a fresh UDP beacon burst across ALL active Wi-Fi / Hotspot interfaces
+     * AND runs a bounded HTTP `/api/ping` subnet sweep for routers that block broadcast/mDNS.
      */
     fun triggerDiscoveryBurst(files: List<SharedFileItem>) {
         refreshNetworkState()
         if (!_serverRunning.value || !_isScanning.value) {
             startDiscoveryAndServer(files)
+            runSubnetProbe()
             return
         }
         val activePort = server.port
         if (activePort <= 0) return
         sendUdpBurst(activePort)
+        runSubnetProbe()
+    }
+
+    /**
+     * Fast, bounded (24 concurrent) `/api/ping` sweep across the local RFC1918 `/24` subnet
+     * plus DHCP gateway so peers show up on radar even when routers drop UDP/mDNS packets.
+     */
+    private fun runSubnetProbe() {
+        if (subnetProbeJob?.isActive == true) return
+        val activeNet = activePeerNetwork ?: NetworkUtils.findWifiNetwork(context)
+        val localIps = linkedSetOf<String>()
+        NetworkUtils.getActiveWifiIpv4(context)?.let(localIps::add)
+        _hotspotCredentials.value?.gatewayIp?.let(localIps::add)
+        NetworkUtils.getLocalIpAddress(preferHotspot = _hotspotCredentials.value != null)?.let(localIps::add)
+
+        val candidates = linkedSetOf<String>()
+        NetworkUtils.getGatewayIpv4(context, activeNet)?.takeIf { it !in localIps }?.let(candidates::add)
+        localIps.forEach { ip ->
+            TransferEngineUtils.buildSubnetProbeHosts(ip).forEach { host ->
+                if (host !in localIps) candidates.add(host)
+            }
+        }
+        if (candidates.isEmpty()) return
+
+        subnetProbeJob = scope.launch(Dispatchers.IO) {
+            _isSubnetProbing.value = true
+            val sem = Semaphore(24)
+            try {
+                val jobs = candidates.map { host ->
+                    launch(Dispatchers.IO) {
+                        if (!isActive) return@launch
+                        sem.withPermit {
+                            if (!isActive) return@withPermit
+                            val conn = try {
+                                NetworkUtils.openHttpConnection(
+                                    "http://$host:${LocalFileServer.DEFAULT_PORT}/api/ping",
+                                    context,
+                                    activeNet
+                                ).apply {
+                                    connectTimeout = 220
+                                    readTimeout = 350
+                                }
+                            } catch (_: Exception) {
+                                return@withPermit
+                            }
+                            try {
+                                if (conn.responseCode in 200..299) {
+                                    val body = conn.inputStream.bufferedReader().readText()
+                                    val obj = JSONObject(body)
+                                    if (obj.optString("app") == "sensei_share") {
+                                        val remoteId = obj.optString("id").ifBlank { "http_$host" }
+                                        if (remoteId != deviceId) {
+                                            val peerName = obj.optString("deviceName", "Sensei Peer")
+                                            val peerPort = obj.optInt("port", LocalFileServer.DEFAULT_PORT)
+                                            val mode = ShareMode.entries.firstOrNull {
+                                                it.name == obj.optString("mode")
+                                            } ?: ShareMode.WIFI_LAN
+                                            recordPeer(
+                                                NearbyPeer(
+                                                    id = remoteId,
+                                                    name = peerName,
+                                                    host = host,
+                                                    port = peerPort,
+                                                    mode = mode
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            } catch (_: Exception) {
+                            } finally {
+                                conn.disconnect()
+                            }
+                        }
+                    }
+                }
+                jobs.forEach { it.join() }
+            } finally {
+                _isSubnetProbing.value = false
+            }
+        }
     }
 
     private fun sendUdpBurst(activePort: Int) {
@@ -1567,6 +1657,7 @@ class HybridShareManager(
         _isScanning.value = false
         unregisterWifiMonitor()
         hotspotIpPollJob?.cancel()
+        subnetProbeJob?.cancel()
         udpListenJob?.cancel()
         udpBroadcastJob?.cancel()
         nsdRegistrationListener?.let {

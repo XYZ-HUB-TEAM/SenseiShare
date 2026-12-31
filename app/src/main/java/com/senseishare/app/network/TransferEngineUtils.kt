@@ -162,4 +162,30 @@ object TransferEngineUtils {
         usedNames.add(fallback)
         return fallback
     }
+
+    /**
+     * Generates sibling RFC1918 `/24` IPv4 candidates (`.1..254` minus [localIp]),
+     * prioritizing the gateway (`.1`) and nearest host offsets for fast LAN/hotspot discovery
+     * on routers that block UDP broadcast or mDNS multicast.
+     */
+    fun buildSubnetProbeHosts(localIp: String?): List<String> {
+        if (localIp.isNullOrBlank()) return emptyList()
+        val parts = localIp.trim().split('.')
+        if (parts.size != 4) return emptyList()
+        val octets = parts.map { it.toIntOrNull() ?: return emptyList() }
+        if (octets.any { it !in 0..255 }) return emptyList()
+        val isPrivate = octets[0] == 10 ||
+            (octets[0] == 192 && octets[1] == 168) ||
+            (octets[0] == 172 && octets[1] in 16..31)
+        if (!isPrivate) return emptyList()
+
+        val prefix = "${octets[0]}.${octets[1]}.${octets[2]}"
+        val selfHost = octets[3]
+        return (1..254)
+            .filter { it != selfHost }
+            .sortedBy { host ->
+                if (host == 1) -1 else kotlin.math.abs(host - selfHost)
+            }
+            .map { "$prefix.$it" }
+    }
 }

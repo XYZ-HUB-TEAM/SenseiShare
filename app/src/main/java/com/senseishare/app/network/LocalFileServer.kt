@@ -47,6 +47,7 @@ class LocalFileServer(
     private val scope: CoroutineScope,
     private val deviceNameProvider: () -> String,
     private val autoAcceptProvider: () -> Boolean,
+    private val deviceIdProvider: () -> String = { "" },
     private val onTransferProgress: (
         directionSent: Boolean,
         peerName: String,
@@ -186,7 +187,10 @@ class LocalFileServer(
                     val json = JSONObject().apply {
                         put("app", "sensei_share")
                         put("ok", true)
+                        put("id", deviceIdProvider())
                         put("deviceName", deviceNameProvider())
+                        put("port", port)
+                        put("mode", activeMode.name)
                         put("files", sharedFiles.size)
                     }.toString()
                     sendResponse(output, 200, "OK", "application/json; charset=utf-8", json.toByteArray(StandardCharsets.UTF_8))

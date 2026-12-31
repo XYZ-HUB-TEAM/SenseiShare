@@ -90,4 +90,20 @@ class TransferEngineUtilsTest {
         assertEquals(800L, TransferEngineUtils.retryDelayMs(2))
         assertEquals(1600L, TransferEngineUtils.retryDelayMs(3))
     }
+
+    @Test
+    fun buildSubnetProbeHosts_excludesSelfPrioritizesGatewayAndRejectsPublicIps() {
+        val hosts = TransferEngineUtils.buildSubnetProbeHosts("192.168.1.42")
+        assertEquals(253, hosts.size)
+        assertEquals("192.168.1.1", hosts.first())
+        assertTrue(!hosts.contains("192.168.1.42"))
+        assertTrue(hosts.contains("192.168.1.41"))
+        assertTrue(hosts.contains("192.168.1.254"))
+
+        // Public, loopback, and blank IPs must not trigger a scan
+        assertTrue(TransferEngineUtils.buildSubnetProbeHosts("8.8.8.8").isEmpty())
+        assertTrue(TransferEngineUtils.buildSubnetProbeHosts("127.0.0.1").isEmpty())
+        assertTrue(TransferEngineUtils.buildSubnetProbeHosts(null).isEmpty())
+        assertTrue(TransferEngineUtils.buildSubnetProbeHosts("invalid").isEmpty())
+    }
 }

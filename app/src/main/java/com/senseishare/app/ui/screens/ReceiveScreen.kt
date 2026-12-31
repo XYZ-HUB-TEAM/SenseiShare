@@ -15,15 +15,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,12 +41,17 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.senseishare.app.model.HotspotCredentials
+import com.senseishare.app.model.NearbyPeer
+import com.senseishare.app.model.ShareMode
 import com.senseishare.app.model.SharePayload
 import com.senseishare.app.qr.QrScannerView
 import com.senseishare.app.theme.SenseiColors
+import com.senseishare.app.theme.SenseiFontFamily
 import com.senseishare.app.ui.components.SenseiMetallicMark
 import com.senseishare.app.ui.components.SenseiRadarPulse
 import com.senseishare.app.ui.components.senseiBounceClick
@@ -52,15 +61,30 @@ import com.senseishare.app.ui.components.senseiEntrance
 fun ReceiveScreen(
     deviceName: String,
     cameraPermissionGranted: Boolean,
+    peers: List<NearbyPeer> = emptyList(),
+    wifiConnected: Boolean = true,
+    hotspotActive: Boolean = false,
+    isSubnetProbing: Boolean = false,
     scanPaused: Boolean = false,
     scannerResetKey: Int = 0,
     onRequestCameraPermission: () -> Unit,
     onPayloadScanned: (SharePayload) -> Unit,
     onWifiQrScanned: (HotspotCredentials) -> Unit,
+    onPeerTap: (NearbyPeer) -> Unit = {},
+    onRefreshRadar: () -> Unit = {},
+    onOpenWifiSettings: () -> Unit = {},
     onShowMessage: (String) -> Unit
 ) {
     var manualInput by remember { mutableStateOf("") }
     var scannerActive by remember { mutableStateOf(true) }
+    val networkReady = wifiConnected || hotspotActive
+
+    // Fire a real discovery burst + LAN sweep immediately when opening Radar mode
+    LaunchedEffect(scannerActive) {
+        if (!scannerActive) {
+            onRefreshRadar()
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -98,7 +122,7 @@ fun ReceiveScreen(
                     )
                 }
 
-                // Toggle between Camera QR and Radar Waiting mode
+                // Toggle between Camera QR and Live Radar mode
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
@@ -127,7 +151,7 @@ fun ReceiveScreen(
             }
         }
 
-        // CameraX QR Viewfinder OR Radar Wait Hub
+        // CameraX QR Viewfinder OR Live Interactive Radar Hub
         item {
             if (scannerActive) {
                 if (cameraPermissionGranted) {
@@ -210,27 +234,179 @@ fun ReceiveScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(320.dp)
                         .clip(RoundedCornerShape(28.dp))
                         .background(SenseiColors.Carbon)
-                        .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(28.dp)),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                        .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(28.dp))
+                        .padding(vertical = 18.dp, horizontal = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    SenseiRadarPulse(active = true, modifier = Modifier.size(210.dp)) {
-                        SenseiMetallicMark(size = 64.dp, glowAlpha = 0.14f, shimmerActive = false)
+                    if (!networkReady) {
+                        Spacer(modifier = Modifier.height(18.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.WifiOff,
+                            contentDescription = null,
+                            tint = SenseiColors.Silver,
+                            modifier = Modifier.size(38.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "Wi-Fi or Hotspot is off",
+                            color = SenseiColors.Titanium,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Connect both phones to the same Wi-Fi (or a Hotspot) so the radar can find nearby devices.",
+                            color = SenseiColors.Pewter,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(SenseiColors.Titanium)
+                                .senseiBounceClick { onOpenWifiSettings() }
+                                .padding(horizontal = 22.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "OPEN WI-FI",
+                                color = SenseiColors.Obsidian,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.2.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                    } else {
+                        SenseiRadarPulse(
+                            active = true,
+                            peers = peers,
+                            onPeerClick = onPeerTap,
+                            onPulseTap = onRefreshRadar,
+                            modifier = Modifier.size(248.dp)
+                        ) {
+                            SenseiMetallicMark(size = 58.dp, glowAlpha = 0.14f, shimmerActive = false)
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = when {
+                                peers.isNotEmpty() -> "${peers.size} phone${if (peers.size == 1) "" else "s"} spotted nearby"
+                                isSubnetProbing -> "Sweeping local network…"
+                                else -> "Visible as \"$deviceName\""
+                            },
+                            color = SenseiColors.Titanium,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = when {
+                                peers.isNotEmpty() -> "Tap a device blip or card below to send"
+                                else -> "NSD + UDP + LAN ping active • Tap logo to pulse"
+                            },
+                            color = SenseiColors.Pewter,
+                            fontSize = 11.5.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(SenseiColors.Graphite)
+                                .border(0.8.dp, SenseiColors.HairlineBright, RoundedCornerShape(50))
+                                .senseiBounceClick { onRefreshRadar() }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Scan again",
+                                tint = SenseiColors.Titanium,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isSubnetProbing) "SCANNING…" else "SCAN AGAIN",
+                                color = SenseiColors.Titanium,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.1.sp
+                            )
+                        }
+
+                        if (peers.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                peers.forEach { peer ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(Color(0xFF16161C))
+                                            .border(0.75.dp, Color(0x1EFFFFFF), RoundedCornerShape(14.dp))
+                                            .senseiBounceClick { onPeerTap(peer) }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF25252E)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = peer.name.take(1).uppercase(),
+                                                fontFamily = SenseiFontFamily,
+                                                color = SenseiColors.Titanium,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = peer.name,
+                                                fontFamily = SenseiFontFamily,
+                                                color = SenseiColors.Titanium,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${peer.host} • ${if (peer.mode == ShareMode.HOTSPOT) "Hotspot" else "Wi-Fi"}",
+                                                fontFamily = SenseiFontFamily,
+                                                color = SenseiColors.Pewter,
+                                                fontSize = 10.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(SenseiColors.Titanium)
+                                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                                        ) {
+                                            Text(
+                                                text = "Send",
+                                                color = SenseiColors.Obsidian,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                    Text(
-                        text = "Visible as \"$deviceName\"",
-                        color = SenseiColors.Titanium,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Ready to accept incoming drops",
-                        color = SenseiColors.Pewter,
-                        fontSize = 12.sp
-                    )
                 }
             }
         }

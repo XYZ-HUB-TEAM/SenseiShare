@@ -329,6 +329,7 @@ private fun SenseiShareRoot(
 
     val peers by engine.peers.collectAsState()
     val isScanning by engine.isScanning.collectAsState()
+    val isSubnetProbing by engine.isSubnetProbing.collectAsState()
     val activeMode by engine.activeMode.collectAsState()
     val wifiConnected by engine.wifiConnected.collectAsState()
     val externalHotspot by engine.externalHotspotDetected.collectAsState()
@@ -476,6 +477,10 @@ private fun SenseiShareRoot(
                     AppTab.RECEIVE -> ReceiveScreen(
                         deviceName = settings.deviceName,
                         cameraPermissionGranted = cameraGranted,
+                        peers = peers,
+                        wifiConnected = wifiConnected,
+                        hotspotActive = hotspotCreds != null || externalHotspot,
+                        isSubnetProbing = isSubnetProbing,
                         scanPaused = activeTransfer != null,
                         scannerResetKey = scannerResetKey,
                         onRequestCameraPermission = {
@@ -487,6 +492,18 @@ private fun SenseiShareRoot(
                         onWifiQrScanned = { creds ->
                             engine.connectFromWifiQr(creds)
                         },
+                        onPeerTap = { peer ->
+                            if (queuedFiles.isEmpty()) {
+                                selectedTab = AppTab.SEND
+                                Toast.makeText(context, "Add files to send to ${peer.name}", Toast.LENGTH_SHORT).show()
+                            } else {
+                                engine.sendFilesToPeer(peer, queuedFiles.toList())
+                            }
+                        },
+                        onRefreshRadar = {
+                            engine.triggerDiscoveryBurst(queuedFiles.toList())
+                        },
+                        onOpenWifiSettings = openWifiSettings,
                         onShowMessage = { msg ->
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         }
