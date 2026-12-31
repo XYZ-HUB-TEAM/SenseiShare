@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -13,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,9 +56,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -66,6 +70,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.senseishare.app.R
 import com.senseishare.app.data.FormatUtils
 import com.senseishare.app.model.HotspotCredentials
 import com.senseishare.app.model.NearbyPeer
@@ -99,6 +104,14 @@ fun SendScreen(
     val context = LocalContext.current
     var showWifiQr by remember(hotspotCreds?.ssid) { mutableStateOf(false) }
 
+    val emblemBitmap = remember(context) {
+        try {
+            BitmapFactory.decodeResource(context.resources, R.drawable.sensei_emblem_transparent)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     val totalBytes = remember(files) { files.sumOf { it.sizeBytes } }
 
     // QR contents switch cleanly between Sensei/Browser Link QR and standard Wi-Fi join QR
@@ -109,13 +122,27 @@ fun SendScreen(
             else -> null
         }
     }
+    val badgeType = if (showWifiQr && hotspotCreds != null) {
+        QrCodeGenerator.CenterBadge.WIFI_ICON
+    } else {
+        QrCodeGenerator.CenterBadge.SENSEI_EMBLEM
+    }
 
-    val qrBitmap: Bitmap? by androidx.compose.runtime.produceState<Bitmap?>(initialValue = null, key1 = qrContent) {
+    val qrBitmap: Bitmap? by androidx.compose.runtime.produceState<Bitmap?>(
+        initialValue = null,
+        key1 = qrContent,
+        key2 = badgeType
+    ) {
         value = if (qrContent == null) {
             null
         } else {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                QrCodeGenerator.generate(qrContent, sizePx = 560)
+                QrCodeGenerator.generate(
+                    content = qrContent,
+                    sizePx = 680,
+                    centerLogo = emblemBitmap,
+                    badge = badgeType
+                )
             }
         }
     }
@@ -513,18 +540,43 @@ fun SendScreen(
                     if (bmp != null) {
                         Box(
                             modifier = Modifier
-                                .size(224.dp)
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(SenseiColors.Titanium)
-                                .padding(10.dp),
+                                .size(252.dp)
+                                .padding(2.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = "Sensei Share QR Code",
-                                filterQuality = FilterQuality.None,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val c = SenseiColors.Silver.copy(alpha = 0.65f)
+                                val sw = 2.dp.toPx()
+                                val len = 20.dp.toPx()
+                                val m = 1.dp.toPx()
+                                // Top-left
+                                drawLine(c, Offset(m, m + len), Offset(m, m), sw, StrokeCap.Round)
+                                drawLine(c, Offset(m, m), Offset(m + len, m), sw, StrokeCap.Round)
+                                // Top-right
+                                drawLine(c, Offset(size.width - m - len, m), Offset(size.width - m, m), sw, StrokeCap.Round)
+                                drawLine(c, Offset(size.width - m, m), Offset(size.width - m, m + len), sw, StrokeCap.Round)
+                                // Bottom-left
+                                drawLine(c, Offset(m, size.height - m - len), Offset(m, size.height - m), sw, StrokeCap.Round)
+                                drawLine(c, Offset(m, size.height - m), Offset(m + len, size.height - m), sw, StrokeCap.Round)
+                                // Bottom-right
+                                drawLine(c, Offset(size.width - m - len, size.height - m), Offset(size.width - m, size.height - m), sw, StrokeCap.Round)
+                                drawLine(c, Offset(size.width - m, size.height - m - len), Offset(size.width - m, size.height - m), sw, StrokeCap.Round)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(226.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(Color(0xFFF4F4F6))
+                                    .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(22.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = if (showWifiQr) "Sensei Share Wi-Fi QR Code" else "Sensei Share Branded QR Code",
+                                    filterQuality = FilterQuality.High,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
                     } else {
                         Box(
