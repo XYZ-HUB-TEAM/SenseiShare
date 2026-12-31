@@ -33,7 +33,7 @@ fun SenseiRadarPulse(
     centerContent: @Composable () -> Unit
 ) {
     val transition = rememberInfiniteTransition(label = "radar")
-    val wave1 by transition.animateFloat(
+    val wave1State = transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -42,7 +42,7 @@ fun SenseiRadarPulse(
         ),
         label = "wave1"
     )
-    val sweepAngle by transition.animateFloat(
+    val sweepAngleState = transition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
@@ -85,6 +85,8 @@ fun SenseiRadarPulse(
             }
 
             if (active) {
+                val sweepAngle = sweepAngleState.value
+                val wave1 = wave1State.value
                 // Rotating radar sweep wedge
                 rotate(degrees = sweepAngle, pivot = center) {
                     drawArc(

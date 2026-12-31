@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -48,6 +50,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -231,14 +234,16 @@ fun SenseiSplashScreen(
         onFinished()
     }
 
-    val exit = exitProgress.value
-    val contentAlpha = (1f - exit * 1.2f).coerceIn(0f, 1f)
-    val pct = (barProgress.value * 100f).toInt().coerceIn(0, 100)
+    val sheen1Active by remember { derivedStateOf { sheen1.value in -0.5f..1.5f } }
+    val sheen2Active by remember { derivedStateOf { sheen2.value in -0.5f..1.5f } }
+    val anySheenActive = sheen1Active || sheen2Active
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(SenseiColors.Obsidian.copy(alpha = (1f - exit).coerceIn(0f, 1f)))
+            .drawBehind {
+                drawRect(SenseiColors.Obsidian.copy(alpha = (1f - exitProgress.value).coerceIn(0f, 1f)))
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -251,11 +256,13 @@ fun SenseiSplashScreen(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = (1f - exit).coerceIn(0f, 1f) }
+                .graphicsLayer { alpha = (1f - exitProgress.value).coerceIn(0f, 1f) }
         ) {
+            val mist = mistTime.value
+            val glow = glowAlpha.value
             mistSpecks.forEach { speck ->
-                val yNorm = (speck.startYFrac - mistTime.value * speck.driftSpeed + 1f) % 1f
-                val px = size.width * speck.xFrac + sin((mistTime.value * 6f + speck.startYFrac * 10f).toDouble()).toFloat() * 8.dp.toPx()
+                val yNorm = (speck.startYFrac - mist * speck.driftSpeed + 1f) % 1f
+                val px = size.width * speck.xFrac + sin((mist * 6f + speck.startYFrac * 10f).toDouble()).toFloat() * 8.dp.toPx()
                 val py = size.height * yNorm
                 val edgeFade = when {
                     yNorm < 0.12f -> yNorm / 0.12f
@@ -263,7 +270,7 @@ fun SenseiSplashScreen(
                     else -> 1f
                 }
                 drawCircle(
-                    color = Color.White.copy(alpha = speck.alpha * glowAlpha.value * edgeFade),
+                    color = Color.White.copy(alpha = speck.alpha * glow * edgeFade),
                     radius = speck.radiusDp.dp.toPx(),
                     center = Offset(px, py)
                 )
@@ -276,7 +283,10 @@ fun SenseiSplashScreen(
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
                 .padding(top = 14.dp, end = 18.dp)
-                .graphicsLayer { alpha = (skipAlpha.value * contentAlpha).coerceIn(0f, 1f) }
+                .graphicsLayer {
+                    val contentAlpha = (1f - exitProgress.value * 1.2f).coerceIn(0f, 1f)
+                    alpha = (skipAlpha.value * contentAlpha).coerceIn(0f, 1f)
+                }
                 .clip(RoundedCornerShape(50))
                 .background(Color(0x80151519))
                 .border(0.75.dp, Color(0x22FFFFFF), RoundedCornerShape(50))
@@ -303,7 +313,8 @@ fun SenseiSplashScreen(
                 .align(Alignment.Center)
                 .padding(bottom = 44.dp)
                 .graphicsLayer {
-                    alpha = contentAlpha
+                    val exit = exitProgress.value
+                    alpha = (1f - exit * 1.2f).coerceIn(0f, 1f)
                     translationY = -exit * 34f
                 }
         ) {
@@ -314,13 +325,18 @@ fun SenseiSplashScreen(
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val c = center
+                    val glow = glowAlpha.value
+                    val dial = dialArc.value
+                    val h1 = halo1.value
+                    val h2 = halo2.value
+                    val prog = barProgress.value
 
                     // Soft radial charcoal glow locked to logo center
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                Color(0xFF25252F).copy(alpha = 0.72f * glowAlpha.value),
-                                Color(0xFF101016).copy(alpha = 0.34f * glowAlpha.value),
+                                Color(0xFF25252F).copy(alpha = 0.72f * glow),
+                                Color(0xFF101016).copy(alpha = 0.34f * glow),
                                 Color.Transparent
                             ),
                             center = c,
@@ -331,31 +347,29 @@ fun SenseiSplashScreen(
                     )
 
                     // Calm expanding ripple halos locked to logo center
-                    if (halo1.value > 0f && halo1.value < 1f) {
-                        val p = halo1.value
+                    if (h1 > 0f && h1 < 1f) {
                         drawCircle(
-                            color = Color.White.copy(alpha = (1f - p) * 0.24f),
-                            radius = 52.dp.toPx() + p * 60.dp.toPx(),
+                            color = Color.White.copy(alpha = (1f - h1) * 0.24f),
+                            radius = 52.dp.toPx() + h1 * 60.dp.toPx(),
                             center = c,
-                            style = Stroke(width = (1.25f * (1f - p * 0.45f)).dp.toPx())
+                            style = Stroke(width = (1.25f * (1f - h1 * 0.45f)).dp.toPx())
                         )
                     }
-                    if (halo2.value > 0f && halo2.value < 1f) {
-                        val p = halo2.value
+                    if (h2 > 0f && h2 < 1f) {
                         drawCircle(
-                            color = SenseiColors.Silver.copy(alpha = (1f - p) * 0.18f),
-                            radius = 52.dp.toPx() + p * 66.dp.toPx(),
+                            color = SenseiColors.Silver.copy(alpha = (1f - h2) * 0.18f),
+                            radius = 52.dp.toPx() + h2 * 66.dp.toPx(),
                             center = c,
-                            style = Stroke(width = (1.05f * (1f - p * 0.45f)).dp.toPx())
+                            style = Stroke(width = (1.05f * (1f - h2 * 0.45f)).dp.toPx())
                         )
                     }
 
                     // Precision hairline compass ring locked to logo center
                     val dialRadius = 82.dp.toPx()
-                    val arcSweep = 360f * dialArc.value
+                    val arcSweep = 360f * dial
                     if (arcSweep > 1f) {
                         drawArc(
-                            color = Color.White.copy(alpha = 0.09f * dialArc.value),
+                            color = Color.White.copy(alpha = 0.09f * dial),
                             startAngle = -90f,
                             sweepAngle = arcSweep,
                             useCenter = false,
@@ -365,9 +379,9 @@ fun SenseiSplashScreen(
                         )
                         val outerR = dialRadius + 9.dp.toPx()
                         drawArc(
-                            color = Color.White.copy(alpha = 0.22f * dialArc.value),
+                            color = Color.White.copy(alpha = 0.22f * dial),
                             startAngle = -90f,
-                            sweepAngle = (90f * barProgress.value).coerceAtLeast(18f * dialArc.value),
+                            sweepAngle = (90f * prog).coerceAtLeast(18f * dial),
                             useCenter = false,
                             topLeft = Offset(c.x - outerR, c.y - outerR),
                             size = Size(outerR * 2f, outerR * 2f),
@@ -376,11 +390,11 @@ fun SenseiSplashScreen(
                     }
 
                     // 24 watch-dial tick marks radiating from exact logo center
-                    val tickAlpha = dialArc.value * 0.17f
+                    val tickAlpha = dial * 0.17f
                     if (tickAlpha > 0.01f) {
                         val tickInner = 91.dp.toPx()
                         for (i in 0 until 24) {
-                            if (dialArc.value < i / 24f) continue
+                            if (dial < i / 24f) continue
                             val rad = Math.toRadians(-90.0 + i * 15.0)
                             val isMajor = i % 6 == 0
                             val tickOuter = tickInner + (if (isMajor) 7.dp.toPx() else 3.5.dp.toPx())
@@ -401,10 +415,14 @@ fun SenseiSplashScreen(
                         .size(110.dp)
                         .graphicsLayer {
                             alpha = logoAlpha.value
-                            val s = logoScale.value * (1f - exit * 0.12f)
+                            val s = logoScale.value * (1f - exitProgress.value * 0.12f)
                             scaleX = s
                             scaleY = s
-                            compositingStrategy = CompositingStrategy.Offscreen
+                            compositingStrategy = if (anySheenActive) {
+                                CompositingStrategy.Offscreen
+                            } else {
+                                CompositingStrategy.Auto
+                            }
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -414,7 +432,7 @@ fun SenseiSplashScreen(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
-                    if (sheen1.value in -0.5f..1.5f) {
+                    if (sheen1Active) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val sx = size.width * sheen1.value
                             drawRect(
@@ -427,7 +445,7 @@ fun SenseiSplashScreen(
                             )
                         }
                     }
-                    if (sheen2.value in -0.5f..1.5f) {
+                    if (sheen2Active) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val sx = size.width * sheen2.value
                             drawRect(
@@ -460,30 +478,43 @@ fun SenseiSplashScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.graphicsLayer { alpha = dividerProgress.value }
+            Canvas(
+                modifier = Modifier
+                    .width(104.dp)
+                    .height(4.dp)
+                    .graphicsLayer { alpha = dividerProgress.value }
             ) {
-                Box(
-                    modifier = Modifier
-                        .width((44f * dividerProgress.value).dp)
-                        .height(0.8.dp)
-                        .background(Brush.horizontalGradient(listOf(Color.Transparent, Color(0x55FFFFFF))))
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Box(
-                    modifier = Modifier
-                        .size(3.5.dp)
-                        .clip(CircleShape)
-                        .background(SenseiColors.Silver)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Box(
-                    modifier = Modifier
-                        .width((44f * dividerProgress.value).dp)
-                        .height(0.8.dp)
-                        .background(Brush.horizontalGradient(listOf(Color(0x55FFFFFF), Color.Transparent)))
+                val p = dividerProgress.value.coerceIn(0f, 1f)
+                val cy = size.height / 2f
+                val cx = size.width / 2f
+                val wing = 44.dp.toPx() * p
+                val gap = 7.75.dp.toPx()
+                if (wing > 1f) {
+                    drawLine(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, Color(0x55FFFFFF)),
+                            startX = cx - gap - wing,
+                            endX = cx - gap
+                        ),
+                        start = Offset(cx - gap - wing, cy),
+                        end = Offset(cx - gap, cy),
+                        strokeWidth = 0.8.dp.toPx()
+                    )
+                    drawLine(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color(0x55FFFFFF), Color.Transparent),
+                            startX = cx + gap,
+                            endX = cx + gap + wing
+                        ),
+                        start = Offset(cx + gap, cy),
+                        end = Offset(cx + gap + wing, cy),
+                        strokeWidth = 0.8.dp.toPx()
+                    )
+                }
+                drawCircle(
+                    color = SenseiColors.Silver,
+                    radius = 1.75.dp.toPx(),
+                    center = Offset(cx, cy)
                 )
             }
 
@@ -497,113 +528,141 @@ fun SenseiSplashScreen(
                 fontWeight = FontWeight.Normal,
                 letterSpacing = 0.6.sp,
                 modifier = Modifier.graphicsLayer {
-                    alpha = tagAlpha.value
-                    translationY = (1f - tagAlpha.value) * 8f
+                    val t = tagAlpha.value
+                    alpha = t
+                    translationY = (1f - t) * 8f
                 }
             )
 
             Spacer(modifier = Modifier.height(20.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SplashChip("Wi-Fi LAN", chip1.value)
-                SplashChip("Hotspot", chip2.value)
-                SplashChip("ZIP & QR", chip3.value)
+                SplashChip("Wi-Fi LAN") { chip1.value }
+                SplashChip("Hotspot") { chip2.value }
+                SplashChip("ZIP & QR") { chip3.value }
             }
         }
 
-        // Bottom Engine Boot Progress Rail
-        Column(
+        // Bottom Engine Boot Progress Rail isolated from the rest of the splash tree
+        SplashFooter(
+            statusLabel = statusSteps[statusIndex],
+            isReady = statusIndex == 3,
+            progressProvider = { barProgress.value },
+            footerAlphaProvider = { footerAlpha.value },
+            exitProvider = { exitProgress.value },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(horizontal = 38.dp)
                 .padding(bottom = 50.dp)
-                .graphicsLayer {
-                    alpha = (footerAlpha.value * contentAlpha).coerceIn(0f, 1f)
-                    translationY = exit * 16f
-                },
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(if (statusIndex == 3) SenseiColors.StatusReady else SenseiColors.Silver)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    AnimatedContent(
-                        targetState = statusSteps[statusIndex],
-                        transitionSpec = {
-                            (fadeIn(tween(260)) + slideInVertically { it / 2 }) togetherWith
-                                (fadeOut(tween(200)) + slideOutVertically { -it / 2 })
-                        },
-                        label = "splashStatusText"
-                    ) { label ->
-                        Text(
-                            text = label,
-                            fontFamily = SenseiFontFamily,
-                            color = SenseiColors.Ash,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-
-                Text(
-                    text = "$pct%",
-                    fontFamily = SenseiFontFamily,
-                    color = SenseiColors.Pewter,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color(0xFF1A1A20))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(barProgress.value.coerceIn(0f, 1f))
-                        .height(2.5.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(Color(0xFF3F3F48), Color(0xFFD4D4D8), Color(0xFFFFFFFF))
-                            )
-                        )
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = "Tap anywhere to skip",
-                fontFamily = SenseiFontFamily,
-                color = SenseiColors.Smoke,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Normal
-            )
-        }
+        )
     }
 }
 
 @Composable
-private fun SplashChip(text: String, progress: Float) {
+private fun SplashFooter(
+    statusLabel: String,
+    isReady: Boolean,
+    progressProvider: () -> Float,
+    footerAlphaProvider: () -> Float,
+    exitProvider: () -> Float,
+    modifier: Modifier = Modifier
+) {
+    val pct by remember(progressProvider) {
+        derivedStateOf { (progressProvider() * 100f).toInt().coerceIn(0, 100) }
+    }
+
+    Column(
+        modifier = modifier.graphicsLayer {
+            val exit = exitProvider()
+            val contentAlpha = (1f - exit * 1.2f).coerceIn(0f, 1f)
+            alpha = (footerAlphaProvider() * contentAlpha).coerceIn(0f, 1f)
+            translationY = exit * 16f
+        },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(if (isReady) SenseiColors.StatusReady else SenseiColors.Silver)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                AnimatedContent(
+                    targetState = statusLabel,
+                    transitionSpec = {
+                        (fadeIn(tween(260)) + slideInVertically { it / 2 }) togetherWith
+                            (fadeOut(tween(200)) + slideOutVertically { -it / 2 })
+                    },
+                    label = "splashStatusText"
+                ) { label ->
+                    Text(
+                        text = label,
+                        fontFamily = SenseiFontFamily,
+                        color = SenseiColors.Ash,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            Text(
+                text = "$pct%",
+                fontFamily = SenseiFontFamily,
+                color = SenseiColors.Pewter,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.5.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color(0xFF1A1A20))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        transformOrigin = TransformOrigin(0f, 0.5f)
+                        scaleX = progressProvider().coerceIn(0f, 1f)
+                    }
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0xFF3F3F48), Color(0xFFD4D4D8), Color(0xFFFFFFFF))
+                        )
+                    )
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Text(
+            text = "Tap anywhere to skip",
+            fontFamily = SenseiFontFamily,
+            color = SenseiColors.Smoke,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Normal
+        )
+    }
+}
+
+@Composable
+private fun SplashChip(text: String, progressProvider: () -> Float) {
     Box(
         modifier = Modifier
             .graphicsLayer {
+                val progress = progressProvider()
                 alpha = progress.coerceIn(0f, 1f)
                 translationY = (1f - progress) * 12f
             }

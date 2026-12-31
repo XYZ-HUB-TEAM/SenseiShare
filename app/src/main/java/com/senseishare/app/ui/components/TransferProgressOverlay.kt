@@ -79,7 +79,7 @@ fun TransferProgressOverlay(
             animationSpec = tween(durationMillis = 220, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
             label = "ringFraction"
         )
-        val orbitAngle = rememberContinuousAngle(durationMillis = 2200)
+        val orbitAngleState = rememberContinuousAngleState(durationMillis = 2200)
         val doneBurst = remember { Animatable(0f) }
 
         LaunchedEffect(state.status) {
@@ -207,7 +207,7 @@ fun TransferProgressOverlay(
 
                         // Orbiting comet dot when active
                         if (state.status == TransferStatus.ACTIVE) {
-                            val rad = Math.toRadians((orbitAngle - 90f).toDouble())
+                            val rad = Math.toRadians((orbitAngleState.value - 90f).toDouble())
                             val cometR = radius + strokeW * 1.45f
                             val cx = center.x + (cos(rad) * cometR).toFloat()
                             val cy = center.y + (sin(rad) * cometR).toFloat()

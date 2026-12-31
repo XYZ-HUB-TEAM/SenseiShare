@@ -1,5 +1,6 @@
 package com.senseishare.app.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -16,10 +17,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
@@ -34,7 +34,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.delay
 
 /**
- * Clean, silky tactile spring press with optional subtle haptic feedback.
+ * Lightweight spring press reading animation state strictly in the graphics layer
+ * (zero recomposition on press/release frames).
  */
 fun Modifier.senseiBounceClick(
     scaleDown: Float = 0.96f,
@@ -46,26 +47,22 @@ fun Modifier.senseiBounceClick(
     val pressed by interactionSource.collectIsPressedAsState()
     val hapticFeedback = LocalHapticFeedback.current
 
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) scaleDown else 1f,
+    val pressProgress = animateFloatAsState(
+        targetValue = if (pressed && enabled) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.80f,
-            stiffness = Spring.StiffnessMedium
+            dampingRatio = 0.85f,
+            stiffness = Spring.StiffnessMediumLow
         ),
-        label = "senseiBounceScale"
-    )
-
-    val alpha by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.88f else 1f,
-        animationSpec = tween(durationMillis = 120),
-        label = "senseiBounceAlpha"
+        label = "senseiPress"
     )
 
     this
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-            this.alpha = alpha
+            val p = pressProgress.value
+            val s = 1f - (1f - scaleDown) * p
+            scaleX = s
+            scaleY = s
+            alpha = 1f - 0.12f * p
         }
         .clickable(
             interactionSource = interactionSource,
@@ -80,45 +77,43 @@ fun Modifier.senseiBounceClick(
 }
 
 /**
- * Smooth, restrained entrance glide (fade + gentle upward settle, zero jarring tilt).
+ * Zero-recomposition entrance glide using Animatable read strictly inside graphicsLayer.
  */
 fun Modifier.senseiEntrance(
     delayMillis: Int = 0,
-    offsetYDp: Float = 16f
+    offsetYDp: Float = 12f
 ): Modifier = composed {
-    var visible by remember { mutableStateOf(false) }
+    val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         if (delayMillis > 0) delay(delayMillis.toLong())
-        visible = true
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = 260,
+                easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+            )
+        )
     }
 
-    val progress by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = 420,
-            easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-        ),
-        label = "senseiCleanEntrance"
-    )
-
     this.graphicsLayer {
-        alpha = progress.coerceIn(0f, 1f)
-        translationY = (1f - progress) * offsetYDp
+        val p = progress.value
+        alpha = p.coerceIn(0f, 1f)
+        translationY = (1f - p) * offsetYDp
     }
 }
 
 /**
- * Whisper-soft diagonal metallic sheen sweep across primary surfaces.
+ * Optional diagonal metallic shimmer — off by default to avoid continuous offscreen GPU layers.
  */
 fun Modifier.metallicShimmer(
-    active: Boolean = true,
-    durationMillis: Int = 3200,
+    active: Boolean = false,
+    durationMillis: Int = 3400,
     highlightAlpha: Float = 0.14f
 ): Modifier = composed {
     if (!active) return@composed this
 
     val transition = rememberInfiniteTransition(label = "metallicShimmer")
-    val shift by transition.animateFloat(
+    val shift = transition.animateFloat(
         initialValue = -0.7f,
         targetValue = 1.7f,
         animationSpec = infiniteRepeatable(
@@ -134,7 +129,7 @@ fun Modifier.metallicShimmer(
             drawContent()
             val w = size.width
             val h = size.height
-            val startX = w * shift
+            val startX = w * shift.value
             drawRect(
                 brush = Brush.linearGradient(
                     colors = listOf(
@@ -151,16 +146,16 @@ fun Modifier.metallicShimmer(
 }
 
 /**
- * Calm breathing float for subtle readiness halos.
+ * Returns State<Float> so callers read `.value` ONLY inside graphicsLayer/Canvas (skips recomposition).
  */
 @Composable
-fun rememberBreathingFloat(
-    min: Float = 0.94f,
-    max: Float = 1.06f,
-    durationMillis: Int = 2400
-): Float {
+fun rememberBreathingState(
+    min: Float = 0.96f,
+    max: Float = 1.12f,
+    durationMillis: Int = 2600
+): State<Float> {
     val transition = rememberInfiniteTransition(label = "breathing")
-    val value by transition.animateFloat(
+    return transition.animateFloat(
         initialValue = min,
         targetValue = max,
         animationSpec = infiniteRepeatable(
@@ -169,16 +164,15 @@ fun rememberBreathingFloat(
         ),
         label = "breathingValue"
     )
-    return value
 }
 
 /**
- * Continuous angle (0..360) for smooth progress ring comet indicator.
+ * Returns State<Float> for zero-recomposition rotation inside graphicsLayer/Canvas.
  */
 @Composable
-fun rememberContinuousAngle(durationMillis: Int = 3200): Float {
+fun rememberContinuousAngleState(durationMillis: Int = 3200): State<Float> {
     val transition = rememberInfiniteTransition(label = "orbitAngle")
-    val angle by transition.animateFloat(
+    return transition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
@@ -187,5 +181,4 @@ fun rememberContinuousAngle(durationMillis: Int = 3200): Float {
         ),
         label = "angleValue"
     )
-    return angle
 }

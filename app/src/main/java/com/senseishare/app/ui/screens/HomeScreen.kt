@@ -65,7 +65,7 @@ import com.senseishare.app.model.TransferHistoryRecord
 import com.senseishare.app.theme.SenseiColors
 import com.senseishare.app.theme.SenseiFontFamily
 import com.senseishare.app.ui.components.SenseiMetallicMark
-import com.senseishare.app.ui.components.rememberBreathingFloat
+import com.senseishare.app.ui.components.rememberBreathingState
 import com.senseishare.app.ui.components.senseiBounceClick
 import com.senseishare.app.ui.components.senseiEntrance
 
@@ -90,11 +90,10 @@ fun HomeScreen(
     onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    val haloBreath = rememberBreathingFloat(min = 0.96f, max = 1.14f, durationMillis = 2800)
     var refreshSpinTarget by remember { mutableFloatStateOf(0f) }
-    val refreshAngle by androidx.compose.animation.core.animateFloatAsState(
+    val refreshAngleState = androidx.compose.animation.core.animateFloatAsState(
         targetValue = refreshSpinTarget,
-        animationSpec = tween(durationMillis = 580),
+        animationSpec = tween(durationMillis = 480),
         label = "refreshSpin"
     )
 
@@ -195,7 +194,7 @@ fun HomeScreen(
                     activeMode == ShareMode.BROWSER -> 2
                     else -> 0
                 }
-                val animIdx by androidx.compose.animation.core.animateFloatAsState(
+                val animIdxState = androidx.compose.animation.core.animateFloatAsState(
                     targetValue = selectedIdx.toFloat(),
                     animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f),
                     label = "homeModeIdx"
@@ -204,7 +203,7 @@ fun HomeScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .senseiEntrance(delayMillis = 40, offsetYDp = 12f),
+                        .senseiEntrance(delayMillis = 30, offsetYDp = 10f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
@@ -224,7 +223,7 @@ fun HomeScreen(
                                     .width(segW)
                                     .fillMaxHeight()
                                     .graphicsLayer {
-                                        translationX = animIdx * segW.toPx()
+                                        translationX = animIdxState.value * segW.toPx()
                                     }
                                     .clip(RoundedCornerShape(50))
                                     .background(Color(0xFF232329))
@@ -236,7 +235,7 @@ fun HomeScreen(
                                     val isSel = idx == selectedIdx
                                     val textCol by animateColorAsState(
                                         targetValue = if (isSel) SenseiColors.Titanium else SenseiColors.Pewter,
-                                        animationSpec = tween(180),
+                                        animationSpec = tween(160),
                                         label = "modeLabelCol"
                                     )
                                     val icon = when (mode) {
@@ -273,13 +272,13 @@ fun HomeScreen(
                 }
             }
 
-            // 3. Clean Center Emblem Pedestal with Gentle Readiness Halo
+            // 3. Clean Center Emblem Pedestal with Isolated Zero-Recomposition Halo
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 8.dp)
-                        .senseiEntrance(delayMillis = 80, offsetYDp = 16f),
+                        .senseiEntrance(delayMillis = 55, offsetYDp = 12f),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(
@@ -288,22 +287,7 @@ fun HomeScreen(
                             .senseiBounceClick(scaleDown = 0.95f) { onSendClick() },
                         contentAlignment = Alignment.Center
                     ) {
-                        // Single subtle breathing outer halo ring
-                        Box(
-                            modifier = Modifier
-                                .size(164.dp)
-                                .graphicsLayer {
-                                    scaleX = haloBreath
-                                    scaleY = haloBreath
-                                    alpha = if (isScanning || hotspotActive) {
-                                        (1.24f - haloBreath).coerceIn(0.08f, 0.28f)
-                                    } else {
-                                        0.08f
-                                    }
-                                }
-                                .clip(CircleShape)
-                                .border(1.dp, SenseiColors.Silver, CircleShape)
-                        )
+                        BreathingHaloRing(active = isScanning || hotspotActive)
 
                         // Static whisper hairline ring
                         Box(
@@ -313,7 +297,7 @@ fun HomeScreen(
                                 .border(0.75.dp, Color(0x16FFFFFF), CircleShape)
                         )
 
-                        // Sculpted matte carbon center disc
+                        // Sculpted matte carbon center disc (zero continuous offscreen GPU shimmer)
                         Box(
                             modifier = Modifier
                                 .size(120.dp)
@@ -335,7 +319,7 @@ fun HomeScreen(
                             SenseiMetallicMark(
                                 size = 82.dp,
                                 glowAlpha = 0.10f,
-                                shimmerActive = hotspotActive || isScanning
+                                shimmerActive = false
                             )
                         }
                     }
@@ -524,7 +508,7 @@ fun HomeScreen(
                                 tint = SenseiColors.Silver,
                                 modifier = Modifier
                                     .size(16.dp)
-                                    .graphicsLayer { rotationZ = refreshAngle }
+                                    .graphicsLayer { rotationZ = refreshAngleState.value }
                             )
                         }
                     }
@@ -822,5 +806,22 @@ private fun CleanMetaDivider() {
             .width(1.dp)
             .height(22.dp)
             .background(Color(0x18FFFFFF))
+    )
+}
+
+@Composable
+private fun BreathingHaloRing(active: Boolean) {
+    val breathState = rememberBreathingState(min = 0.96f, max = 1.14f, durationMillis = 2800)
+    Box(
+        modifier = Modifier
+            .size(164.dp)
+            .graphicsLayer {
+                val b = breathState.value
+                scaleX = b
+                scaleY = b
+                alpha = if (active) (1.24f - b).coerceIn(0.08f, 0.26f) else 0.08f
+            }
+            .clip(CircleShape)
+            .border(1.dp, SenseiColors.Silver, CircleShape)
     )
 }

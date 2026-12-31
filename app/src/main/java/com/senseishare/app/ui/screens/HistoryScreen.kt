@@ -185,7 +185,7 @@ fun HistoryScreen(
     }
 
     val filterIdx = filter.ordinal
-    val animatedFilterIdx by animateFloatAsState(
+    val animatedFilterIdxState = animateFloatAsState(
         targetValue = filterIdx.toFloat(),
         animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f),
         label = "historyFilterSlide"
@@ -444,7 +444,7 @@ fun HistoryScreen(
                                 .width(segW)
                                 .fillMaxHeight()
                                 .graphicsLayer {
-                                    translationX = animatedFilterIdx * segW.toPx()
+                                    translationX = animatedFilterIdxState.value * segW.toPx()
                                 }
                                 .clip(RoundedCornerShape(50))
                                 .background(Color(0xFF232329))
@@ -787,7 +787,6 @@ private fun HistoryItemCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .senseiEntrance(delayMillis = delayMs, offsetYDp = 10f)
             .clip(RoundedCornerShape(20.dp))
             .background(Color(0xFF101015))
             .border(

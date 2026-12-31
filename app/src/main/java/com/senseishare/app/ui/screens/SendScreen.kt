@@ -105,8 +105,14 @@ fun SendScreen(
         }
     }
 
-    val qrBitmap: Bitmap? = remember(qrContent) {
-        qrContent?.let { QrCodeGenerator.generate(it, sizePx = 620) }
+    val qrBitmap: Bitmap? by androidx.compose.runtime.produceState<Bitmap?>(initialValue = null, key1 = qrContent) {
+        value = if (qrContent == null) {
+            null
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                QrCodeGenerator.generate(qrContent, sizePx = 480)
+            }
+        }
     }
 
     LazyColumn(
@@ -142,19 +148,19 @@ fun SendScreen(
         // Sliding Hybrid Mode Toggle: Wi-Fi/Browser vs Offline Hotspot (exact inner-track slider)
         item {
             val isHotspot = activeMode == ShareMode.HOTSPOT
-            val slideIdx by androidx.compose.animation.core.animateFloatAsState(
+            val slideIdxState = androidx.compose.animation.core.animateFloatAsState(
                 targetValue = if (isHotspot) 1f else 0f,
                 animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f),
                 label = "sendModeSlide"
             )
             val wifiTint by androidx.compose.animation.animateColorAsState(
                 targetValue = if (!isHotspot) SenseiColors.Obsidian else SenseiColors.Ash,
-                animationSpec = tween(180),
+                animationSpec = tween(160),
                 label = "wifiModeTint"
             )
             val hsTint by androidx.compose.animation.animateColorAsState(
                 targetValue = if (isHotspot) SenseiColors.Obsidian else SenseiColors.Ash,
-                animationSpec = tween(180),
+                animationSpec = tween(160),
                 label = "hsModeTint"
             )
 
@@ -162,7 +168,7 @@ fun SendScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
-                    .senseiEntrance(50)
+                    .senseiEntrance(30)
                     .clip(RoundedCornerShape(16.dp))
                     .background(SenseiColors.Carbon)
                     .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(16.dp))
@@ -175,7 +181,7 @@ fun SendScreen(
                             .width(half)
                             .fillMaxHeight()
                             .graphicsLayer {
-                                translationX = slideIdx * half.toPx()
+                                translationX = slideIdxState.value * half.toPx()
                             }
                             .clip(RoundedCornerShape(12.dp))
                             .background(SenseiColors.Titanium)

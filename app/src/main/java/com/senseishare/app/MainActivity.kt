@@ -283,9 +283,6 @@ private fun SenseiShareRoot(
         engine.buildCurrentPayload(queuedFiles.toList())
     }
 
-    // Smooth calm fade + gentle upward glide as the splash dissolves cleanly
-    val revealP = if (showSplash) splashExitProgress.coerceIn(0f, 1f) else 1f
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -295,30 +292,21 @@ private fun SenseiShareRoot(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
+                    val revealP = if (showSplash) splashExitProgress.coerceIn(0f, 1f) else 1f
                     val scale = 0.965f + 0.035f * revealP
                     scaleX = scale
                     scaleY = scale
                     translationY = (1f - revealP) * 26f
-                    alpha = revealP.coerceIn(0f, 1f)
+                    alpha = revealP
                 }
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Smooth 3D directional slide + subtle un-tilt between tabs
+            // Ultra-snappy crossfade between tabs (zero dual-screen slide jank)
             AnimatedContent(
                 targetState = selectedTab,
                 transitionSpec = {
-                    val forward = targetState.ordinal >= initialState.ordinal
-                    val easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-                    (slideInHorizontally(
-                        animationSpec = tween(340, easing = easing),
-                        initialOffsetX = { if (forward) it / 4 else -it / 4 }
-                    ) + fadeIn(tween(260))) togetherWith (
-                        slideOutHorizontally(
-                            animationSpec = tween(250, easing = easing),
-                            targetOffsetX = { if (forward) -it / 5 else it / 5 }
-                        ) + fadeOut(tween(180))
-                    )
+                    fadeIn(tween(150)) togetherWith fadeOut(tween(100))
                 },
                 label = "tabTransition"
             ) { tab ->

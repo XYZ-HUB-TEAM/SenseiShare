@@ -75,7 +75,7 @@ fun QrScannerView(
     val executor = remember { Executors.newSingleThreadExecutor() }
 
     val transition = rememberInfiniteTransition(label = "laserBeam")
-    val beamPos by transition.animateFloat(
+    val beamPosState = transition.animateFloat(
         initialValue = 0.08f,
         targetValue = 0.92f,
         animationSpec = infiniteRepeatable(
@@ -168,7 +168,7 @@ fun QrScannerView(
             drawLine(bracketColor, Offset(right, bottom - corner), Offset(right, bottom), stroke, StrokeCap.Round)
 
             // Animated horizontal glowing scan laser
-            val laserY = top + frameSize * beamPos
+            val laserY = top + frameSize * beamPosState.value
             drawRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(

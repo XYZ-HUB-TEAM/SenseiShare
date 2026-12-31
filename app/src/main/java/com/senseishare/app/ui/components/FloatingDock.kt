@@ -57,7 +57,7 @@ fun SenseiFloatingDock(
 ) {
     val tabs = AppTab.entries
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
-    val animatedIndex by animateFloatAsState(
+    val animatedIndexState = animateFloatAsState(
         targetValue = selectedIndex.toFloat(),
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
@@ -95,7 +95,7 @@ fun SenseiFloatingDock(
                     .width(segmentWidth)
                     .fillMaxHeight()
                     .graphicsLayer {
-                        translationX = animatedIndex * segmentWidth.toPx()
+                        translationX = animatedIndexState.value * segmentWidth.toPx()
                     }
                     .clip(RoundedCornerShape(27.dp))
                     .background(Color(0xFF272730))

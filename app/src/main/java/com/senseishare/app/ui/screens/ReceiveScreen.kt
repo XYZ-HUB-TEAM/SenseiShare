@@ -203,7 +203,7 @@ fun ReceiveScreen(
                     verticalArrangement = Arrangement.Center
                 ) {
                     SenseiRadarPulse(active = true, modifier = Modifier.size(210.dp)) {
-                        SenseiMetallicMark(size = 64.dp, glowAlpha = 0.16f, shimmerActive = true)
+                        SenseiMetallicMark(size = 64.dp, glowAlpha = 0.14f, shimmerActive = false)
                     }
                     Text(
                         text = "Visible as \"$deviceName\"",
