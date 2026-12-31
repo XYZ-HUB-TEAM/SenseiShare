@@ -1,0 +1,265 @@
+package com.senseishare.app.model
+
+import android.net.Uri
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+enum class AppTab(val label: String) {
+    HOME("Home"),
+    SEND("Send"),
+    RECEIVE("Receive"),
+    HISTORY("History")
+}
+
+enum class ShareMode(val badge: String, val subtitle: String) {
+    WIFI_LAN("WI-FI LAN", "Same Wi-Fi • NSD + HTTP"),
+    HOTSPOT("OFFLINE HOTSPOT", "No router • LocalOnlyHotspot"),
+    BROWSER("BROWSER LINK", "Any phone or PC can open")
+}
+
+enum class TransferDirection { SENT, RECEIVED }
+
+enum class TransferStatus { ACTIVE, COMPLETED, FAILED, CANCELLED }
+
+data class SharedFileItem(
+    val id: String = UUID.randomUUID().toString(),
+    val uriString: String,
+    val name: String,
+    val sizeBytes: Long,
+    val mimeType: String
+) {
+    val uri: Uri get() = Uri.parse(uriString)
+}
+
+data class RemoteFileInfo(
+    val index: Int,
+    val name: String,
+    val sizeBytes: Long,
+    val mimeType: String
+)
+
+data class NearbyPeer(
+    val id: String,
+    val name: String,
+    val host: String,
+    val port: Int,
+    val mode: ShareMode = ShareMode.WIFI_LAN,
+    val lastSeenMs: Long = System.currentTimeMillis()
+) {
+    val baseUrl: String get() = "http://$host:$port"
+}
+
+data class HotspotCredentials(
+    val ssid: String,
+    val password: String,
+    val gatewayIp: String = "192.168.43.1"
+) {
+    /** Standard Wi-Fi QR string so any stock camera app can connect automatically. */
+    fun toWifiQrString(): String {
+        val escSsid = ssid.replace("\\", "\\\\").replace(";", "\\;").replace(":", "\\:")
+        val escPass = password.replace("\\", "\\\\").replace(";", "\\;").replace(":", "\\:")
+        return "WIFI:T:WPA;S:$escSsid;P:$escPass;;"
+    }
+}
+
+/**
+ * Encoded inside the primary Sensei Share QR code so either a Sensei Share app
+ * OR a plain browser/camera understands how to connect.
+ */
+data class SharePayload(
+    val url: String,
+    val deviceName: String,
+    val mode: ShareMode,
+    val sessionToken: String,
+    val fileCount: Int,
+    val totalBytes: Long,
+    val hotspotSsid: String? = null,
+    val hotspotPassword: String? = null
+) {
+    fun toJsonString(): String {
+        val obj = JSONObject().apply {
+            put("app", "sensei_share")
+            put("v", 1)
+            put("url", url)
+            put("name", deviceName)
+            put("mode", mode.name)
+            put("token", sessionToken)
+            put("count", fileCount)
+            put("bytes", totalBytes)
+            if (!hotspotSsid.isNullOrBlank()) put("ssid", hotspotSsid)
+            if (!hotspotPassword.isNullOrBlank()) put("pass", hotspotPassword)
+        }
+        return obj.toString()
+    }
+
+    companion object {
+        fun parse(raw: String): SharePayload? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+
+            // Case 1: Sensei Share JSON QR payload
+            if (trimmed.startsWith("{")) {
+                return try {
+                    val obj = JSONObject(trimmed)
+                    if (obj.optString("app") != "sensei_share") return null
+                    val modeName = obj.optString("mode", ShareMode.WIFI_LAN.name)
+                    val mode = ShareMode.entries.firstOrNull { it.name == modeName } ?: ShareMode.WIFI_LAN
+                    SharePayload(
+                        url = obj.getString("url").trimEnd('/'),
+                        deviceName = obj.optString("name", "Sensei Device"),
+                        mode = mode,
+                        sessionToken = obj.optString("token", ""),
+                        fileCount = obj.optInt("count", 0),
+                        totalBytes = obj.optLong("bytes", 0L),
+                        hotspotSsid = obj.optString("ssid").takeIf { it.isNotBlank() },
+                        hotspotPassword = obj.optString("pass").takeIf { it.isNotBlank() }
+                    )
+                } catch (_: Exception) {
+                    null
+                }
+            }
+
+            // Case 2: Direct HTTP URL (e.g., copied browser link or IP:port)
+            if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                return SharePayload(
+                    url = trimmed.trimEnd('/'),
+                    deviceName = "Nearby Device",
+                    mode = ShareMode.WIFI_LAN,
+                    sessionToken = "",
+                    fileCount = 0,
+                    totalBytes = 0L
+                )
+            }
+
+            // Case 3: Shorthand IPv4:port typed manually
+            val ipPortRegex = Regex("""^(\d{1,3}\.){3}\d{1,3}(:\d{2,5})?$""")
+            if (ipPortRegex.matches(trimmed)) {
+                val withPort = if (":" in trimmed) trimmed else "$trimmed:47561"
+                return SharePayload(
+                    url = "http://$withPort",
+                    deviceName = "Direct IP Peer",
+                    mode = ShareMode.WIFI_LAN,
+                    sessionToken = "",
+                    fileCount = 0,
+                    totalBytes = 0L
+                )
+            }
+
+            return null
+        }
+    }
+}
+
+data class TransferProgress(
+    val id: String = UUID.randomUUID().toString(),
+    val direction: TransferDirection,
+    val peerName: String,
+    val mode: ShareMode,
+    val currentFileName: String,
+    val currentFileIndex: Int,
+    val totalFiles: Int,
+    val transferredBytes: Long,
+    val totalBytes: Long,
+    val speedBytesPerSec: Long,
+    val speedHistoryMbps: List<Float> = emptyList(),
+    val status: TransferStatus = TransferStatus.ACTIVE,
+    val errorMessage: String? = null,
+    val verified: Boolean = false,
+    val statusNote: String? = null
+) {
+    val fraction: Float
+        get() = if (totalBytes <= 0L) {
+            if (status == TransferStatus.COMPLETED) 1f else 0f
+        } else {
+            (transferredBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+        }
+
+    val etaSeconds: Long
+        get() {
+            if (speedBytesPerSec <= 0L || totalBytes <= transferredBytes) return 0L
+            return ((totalBytes - transferredBytes) / speedBytesPerSec).coerceAtLeast(1L)
+        }
+}
+
+data class IncomingTransferRequest(
+    val requestId: String,
+    val senderName: String,
+    val senderIp: String,
+    val files: List<RemoteFileInfo>,
+    val totalBytes: Long
+)
+
+data class TransferHistoryRecord(
+    val id: String = UUID.randomUUID().toString(),
+    val fileName: String,
+    val sizeBytes: Long,
+    val mimeType: String,
+    val peerName: String,
+    val direction: TransferDirection,
+    val mode: ShareMode,
+    val status: TransferStatus,
+    val timestampMs: Long = System.currentTimeMillis(),
+    val localUriString: String? = null
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("fileName", fileName)
+        put("sizeBytes", sizeBytes)
+        put("mimeType", mimeType)
+        put("peerName", peerName)
+        put("direction", direction.name)
+        put("mode", mode.name)
+        put("status", status.name)
+        put("timestampMs", timestampMs)
+        if (localUriString != null) put("localUriString", localUriString)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): TransferHistoryRecord = TransferHistoryRecord(
+            id = obj.optString("id", UUID.randomUUID().toString()),
+            fileName = obj.optString("fileName", "Unknown"),
+            sizeBytes = obj.optLong("sizeBytes", 0L),
+            mimeType = obj.optString("mimeType", "*/*"),
+            peerName = obj.optString("peerName", "Sensei Peer"),
+            direction = TransferDirection.entries.firstOrNull {
+                it.name == obj.optString("direction")
+            } ?: TransferDirection.RECEIVED,
+            mode = ShareMode.entries.firstOrNull {
+                it.name == obj.optString("mode")
+            } ?: ShareMode.WIFI_LAN,
+            status = TransferStatus.entries.firstOrNull {
+                it.name == obj.optString("status")
+            } ?: TransferStatus.COMPLETED,
+            timestampMs = obj.optLong("timestampMs", System.currentTimeMillis()),
+            localUriString = obj.optString("localUriString").takeIf { it.isNotBlank() }
+        )
+
+        fun listToJson(items: List<TransferHistoryRecord>): String {
+            val arr = JSONArray()
+            items.take(120).forEach { arr.put(it.toJson()) }
+            return arr.toString()
+        }
+
+        fun listFromJson(raw: String): List<TransferHistoryRecord> {
+            return try {
+                val arr = JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        add(fromJson(arr.getJSONObject(i)))
+                    }
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+}
+
+data class AppSettings(
+    val deviceName: String,
+    val autoAcceptSameWifi: Boolean = false,
+    val autoFallbackHotspot: Boolean = true,
+    val hapticFeedback: Boolean = true,
+    val replaySplashOnLaunch: Boolean = true
+)

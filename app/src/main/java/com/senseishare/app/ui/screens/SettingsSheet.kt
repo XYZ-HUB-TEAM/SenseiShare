@@ -1,0 +1,264 @@
+package com.senseishare.app.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.senseishare.app.model.AppSettings
+import com.senseishare.app.theme.SenseiColors
+import com.senseishare.app.ui.components.SenseiAppIconTile
+import com.senseishare.app.ui.components.senseiBounceClick
+
+@Composable
+fun SettingsSheet(
+    visible: Boolean,
+    settings: AppSettings,
+    onSave: (AppSettings) -> Unit,
+    onReplaySplash: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }, animationSpec = spring(dampingRatio = 0.82f)),
+        exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 })
+    ) {
+        var deviceName by remember(settings.deviceName, visible) { mutableStateOf(settings.deviceName) }
+        var autoAccept by remember(settings.autoAcceptSameWifi, visible) { mutableStateOf(settings.autoAcceptSameWifi) }
+        var haptics by remember(settings.hapticFeedback, visible) { mutableStateOf(settings.hapticFeedback) }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.68f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { onDismiss() }
+                .padding(16.dp),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(SenseiColors.Carbon)
+                    .border(1.dp, SenseiColors.HairlineBright, RoundedCornerShape(30.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SenseiAppIconTile(size = 54.dp)
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column {
+                        Text(
+                            text = "SENSEI SHARE",
+                            color = SenseiColors.Titanium,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.sp
+                        )
+                        Text(
+                            text = "v1.0.0  •  Hybrid Nearby Engine",
+                            color = SenseiColors.Pewter,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+
+                Column {
+                    Text(
+                        text = "DEVICE NAME",
+                        color = SenseiColors.Pewter,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 1.6.sp
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(SenseiColors.Graphite)
+                            .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        BasicTextField(
+                            value = deviceName,
+                            onValueChange = { if (it.length <= 26) deviceName = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = SenseiColors.Titanium, fontSize = 14.sp),
+                            cursorBrush = SolidColor(SenseiColors.Titanium),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                ToggleRow(
+                    title = "Auto-accept on same Wi-Fi",
+                    subtitle = "Skip the incoming prompt from nearby devices",
+                    checked = autoAccept,
+                    onCheckedChange = { autoAccept = it }
+                )
+
+                ToggleRow(
+                    title = "Tactile haptic feedback",
+                    subtitle = "Subtle vibration on taps, scans & completions",
+                    checked = haptics,
+                    onCheckedChange = { haptics = it }
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SenseiColors.Graphite)
+                        .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                ) {
+                    Column {
+                        Text(
+                            text = "SAVE LOCATION",
+                            color = SenseiColors.Pewter,
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 1.4.sp
+                        )
+                        Text(
+                            text = "Downloads/SenseiShare",
+                            color = SenseiColors.Silver,
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(SenseiColors.Charcoal)
+                            .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(16.dp))
+                            .senseiBounceClick {
+                                onDismiss()
+                                onReplaySplash()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "REPLAY SPLASH",
+                            color = SenseiColors.Silver,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(SenseiColors.Titanium)
+                            .senseiBounceClick {
+                                onSave(
+                                    settings.copy(
+                                        deviceName = deviceName.trim().ifEmpty { settings.deviceName },
+                                        autoAcceptSameWifi = autoAccept,
+                                        hapticFeedback = haptics
+                                    )
+                                )
+                                onDismiss()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "SAVE",
+                            color = SenseiColors.Obsidian,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.4.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, color = SenseiColors.Titanium, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = SenseiColors.Pewter, fontSize = 11.sp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = SenseiColors.Obsidian,
+                checkedTrackColor = SenseiColors.Titanium,
+                uncheckedThumbColor = SenseiColors.Ash,
+                uncheckedTrackColor = SenseiColors.Charcoal,
+                uncheckedBorderColor = SenseiColors.Hairline
+            )
+        )
+    }
+}

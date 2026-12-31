@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sensei Share</string>
+    <string name="tagline">SILENT • INSTANT • OFFLINE</string>
+    <string name="share_channel_name">Sensei Transfers</string>
+</resources>
