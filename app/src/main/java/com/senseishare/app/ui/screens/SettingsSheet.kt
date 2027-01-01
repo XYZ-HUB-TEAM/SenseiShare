@@ -150,7 +150,7 @@ fun SettingsSheet(
 
                 Column {
                     Text(
-                        text = "WORMHOLE SIGNALING SERVER (REMOTE P2P)",
+                        text = "CUSTOM WORMHOLE SERVER (OPTIONAL)",
                         color = SenseiColors.Pewter,
                         fontSize = 9.5.sp,
                         fontFamily = FontFamily.Monospace,
@@ -174,9 +174,9 @@ fun SettingsSheet(
                         ) {
                             if (wormholeUrl.isEmpty()) {
                                 Text(
-                                    text = "https://your-wormhole.workers.dev",
+                                    text = "Leave blank for Zero-Setup Instant P2P",
                                     color = SenseiColors.Smoke,
-                                    fontSize = 11.5.sp,
+                                    fontSize = 11.sp,
                                     fontFamily = FontFamily.Monospace,
                                     maxLines = 1
                                 )
@@ -238,7 +238,7 @@ fun SettingsSheet(
                     } else {
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Deploy remote-worker/ to Cloudflare Workers free tier (zero files stored)",
+                            text = "Built-in E2EE signaling works out of the box. Only add a Worker URL if you want custom TURN relay.",
                             color = SenseiColors.Smoke,
                             fontSize = 10.5.sp
                         )

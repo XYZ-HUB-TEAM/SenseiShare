@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Sensei Share — Instant P2P Wormhole</title>
+<style>
+  :root {
+    --bg: #070709;
+    --card: #0e0e12;
+    --surface: #16161c;
+    --border: rgba(255,255,255,0.11);
+    --border-hi: rgba(255,255,255,0.22);
+    --text: #f2f2f5;
+    --muted: #a1a1aa;
+    --dim: #71717a;
+    --ok: #34d399;
+    --err: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    min-height: 100%;
+    background: radial-gradient(circle at 50% 0%, #1a1a22 0%, #070709 55%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  body { display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .wrap { width: 100%; max-width: 440px; }
+  .brand { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 18px; }
+  .mark {
+    width: 34px; height: 34px; border-radius: 10px;
+    background: linear-gradient(145deg, #23232c, #0c0c10);
+    border: 1px solid var(--border-hi);
+    display: grid; place-items: center;
+    font-weight: 800; font-size: 16px;
+  }
+  .brand-text { font-size: 14px; font-weight: 650; letter-spacing: 0.16em; text-transform: uppercase; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border-hi);
+    border-radius: 28px;
+    padding: 24px;
+    box-shadow: 0 24px 64px rgba(0,0,0,0.65);
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    letter-spacing: 0.14em; text-transform: uppercase;
+    color: var(--muted); background: var(--surface);
+    border: 1px solid var(--border); padding: 5px 11px;
+    border-radius: 999px; margin-bottom: 14px;
+  }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+  h1 { font-size: 22px; font-weight: 700; margin-bottom: 6px; letter-spacing: -0.02em; }
+  .sub { font-size: 13px; color: var(--muted); line-height: 1.5; margin-bottom: 18px; }
+  .row { display: flex; gap: 10px; }
+  input.code {
+    flex: 1; height: 54px; border-radius: 16px;
+    border: 1px solid var(--border); background: var(--surface);
+    color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 22px; font-weight: 700; letter-spacing: 0.24em;
+    text-align: center; outline: none;
+  }
+  input.code:focus { border-color: var(--border-hi); }
+  button {
+    height: 54px; padding: 0 22px; border: none; border-radius: 16px;
+    background: var(--text); color: #070709; font-size: 12px; font-weight: 700;
+    letter-spacing: 0.12em; text-transform: uppercase; cursor: pointer;
+  }
+  button:active { transform: scale(0.97); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.secondary { background: var(--surface); color: var(--text); border: 1px solid var(--border-hi); width: 100%; height: 48px; margin-top: 10px; }
+  button.full { width: 100%; margin-top: 14px; }
+  .files { margin-top: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 12px; max-height: 220px; overflow-y: auto; }
+  .file { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 6px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+  .file:last-child { border-bottom: none; }
+  .fname { font-size: 13px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fsize { font-size: 11px; color: var(--dim); font-family: ui-monospace, monospace; white-space: nowrap; }
+  .ring-wrap { display: grid; place-items: center; margin: 18px 0 12px; position: relative; }
+  .ring-label { position: absolute; text-align: center; font-family: ui-monospace, monospace; }
+  .pct { font-size: 30px; font-weight: 700; }
+  .spd { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .status { margin-top: 12px; font-size: 12px; color: var(--muted); text-align: center; line-height: 1.45; }
+  .status.ok { color: var(--ok); }
+  .status.err { color: var(--err); }
+  .foot { margin-top: 14px; text-align: center; font-size: 11px; color: var(--dim); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand">
+    <div class="mark">S</div>
+    <div class="brand-text">Sensei Share</div>
+  </div>
+  <div class="card">
+    <div class="pill"><span class="dot"></span><span>Instant P2P Wormhole • Zero Server</span></div>
+    <h1>Receive live files</h1>
+    <p class="sub">Enter the 6-digit code shown on the sender’s phone. Files stream straight to your device over encrypted WebRTC.</p>
+
+    <div id="lookupView">
+      <div class="row">
+        <input id="codeInput" class="code" maxlength="7" inputmode="numeric" placeholder="000000" />
+        <button id="findBtn">Join</button>
+      </div>
+    </div>
+
+    <div id="previewView" class="hidden">
+      <div id="senderLine" class="sub" style="margin-bottom:8px;"></div>
+      <div id="fileList" class="files"></div>
+      <button id="acceptBtn" class="full">Accept & Receive</button>
+      <button id="backBtn" class="secondary">Cancel</button>
+    </div>
+
+    <div id="transferView" class="hidden">
+      <div class="ring-wrap">
+        <svg width="164" height="164" viewBox="0 0 164 164">
+          <circle cx="82" cy="82" r="68" fill="none" stroke="#1e1e26" stroke-width="10" />
+          <circle id="ringArc" cx="82" cy="82" r="68" fill="none" stroke="#f2f2f5" stroke-width="10"
+            stroke-linecap="round" transform="rotate(-90 82 82)"
+            stroke-dasharray="427.26" stroke-dashoffset="427.26" />
+        </svg>
+        <div class="ring-label">
+          <div id="pctText" class="pct">0%</div>
+          <div id="spdText" class="spd">WAIT</div>
+        </div>
+      </div>
+      <div id="activeFile" class="fname" style="text-align:center;font-weight:600;"></div>
+      <div id="byteLine" class="status"></div>
+      <button id="cancelBtn" class="secondary">Cancel</button>
+    </div>
+
+    <div id="statusMsg" class="status"></div>
+  </div>
+  <div class="foot">Zero backend • Encrypted MQTT-WSS signaling • Direct WebRTC P2P</div>
+</div>
+
+<script>
+(() => {
+  const BROKERS = [
+    "wss://broker.emqx.io:8084/mqtt",
+    "wss://broker.hivemq.com:8884/mqtt"
+  ];
+  const STUN = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }];
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const CIRC = 2 * Math.PI * 68;
+
+  const $ = (id) => document.getElementById(id);
+  const codeInput = $("codeInput"), findBtn = $("findBtn"), lookupView = $("lookupView");
+  const previewView = $("previewView"), transferView = $("transferView"), senderLine = $("senderLine");
+  const fileList = $("fileList"), acceptBtn = $("acceptBtn"), backBtn = $("backBtn");
+  const cancelBtn = $("cancelBtn"), ringArc = $("ringArc"), pctText = $("pctText");
+  const spdText = $("spdText"), activeFile = $("activeFile"), byteLine = $("byteLine"), statusMsg = $("statusMsg");
+
+  const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      t[i] = c >>> 0;
+    }
+    return t;
+  })();
+  function crcUpdate(crc, u8) {
+    let c = crc ^ 0xffffffff;
+    for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+  function fmtBytes(b) {
+    if (b < 1024) return b + " B";
+    if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
+    if (b < 1073741824) return (b / 1048576).toFixed(1) + " MB";
+    return (b / 1073741824).toFixed(2) + " GB";
+  }
+  function fmtSpeed(bps) {
+    if (bps <= 0) return "0 KB/s";
+    const mb = bps / 1048576;
+    return mb >= 1 ? mb.toFixed(1) + " MB/s" : (bps / 1024).toFixed(0) + " KB/s";
+  }
+  function setStatus(m, cls = "") { statusMsg.textContent = m; statusMsg.className = "status " + cls; }
+  function showOnly(v) {
+    lookupView.classList.add("hidden");
+    previewView.classList.add("hidden");
+    transferView.classList.add("hidden");
+    v.classList.remove("hidden");
+  }
+
+  // Pure JS MQTT 3.1.1 encoder/decoder
+  function varLen(n) {
+    const out = [];
+    do { let d = n % 128; n = Math.floor(n / 128); if (n > 0) d |= 0x80; out.push(d); } while (n > 0);
+    return out;
+  }
+  function mqttStr(s) {
+    const b = enc.encode(s);
+    return [(b.length >> 8) & 0xff, b.length & 0xff, ...b];
+  }
+  function wrapMqtt(fb, body) { return new Uint8Array([fb, ...varLen(body.length), ...body]); }
+  function encConnect(id) { return wrapMqtt(0x10, [...mqttStr("MQTT"), 4, 2, 0, 30, ...mqttStr(id)]); }
+  function encSub(pid, topic) { return wrapMqtt(0x82, [(pid >> 8) & 0xff, pid & 0xff, ...mqttStr(topic), 0]); }
+  function encPub(topic, str) { return wrapMqtt(0x30, [...mqttStr(topic), ...enc.encode(str)]); }
+  function decMqtt(u8) {
+    const out = [];
+    let p = 0;
+    while (p < u8.length) {
+      const h = u8[p++], type = h >> 4, qos = (h >> 1) & 3;
+      let mult = 1, rem = 0;
+      while (p < u8.length) { const d = u8[p++]; rem += (d & 127) * mult; mult *= 128; if (!(d & 128)) break; }
+      const end = p + rem;
+      if (type === 2) out.push({ t: "connack", ok: u8[p + 1] === 0 });
+      else if (type === 9) out.push({ t: "suback" });
+      else if (type === 3 && rem >= 2) {
+        const tl = (u8[p] << 8) | u8[p + 1];
+        const topic = dec.decode(u8.subarray(p + 2, p + 2 + tl));
+        const ps = p + 2 + tl + (qos > 0 ? 2 : 0);
+        out.push({ t: "pub", topic, payload: dec.decode(u8.subarray(ps, end)) });
+      }
+      p = end;
+    }
+    return out;
+  }
+
+  async function sha256(str) { return new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(str))); }
+  async function topicBase(code) {
+    const h = await sha256("sensei-share-topic-v1|" + code);
+    return "senseishare/wh/v1/" + Array.from(h.slice(0, 10)).map(b => b.toString(16).padStart(2, "0")).join("");
+  }
+  async function roomKey(code) {
+    const raw = await sha256("sensei-share-wormhole-v1|" + code);
+    return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+  }
+  async function encSig(key, json) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, enc.encode(json)));
+    const comb = new Uint8Array(iv.length + ct.length);
+    comb.set(iv, 0); comb.set(ct, iv.length);
+    let s = ""; for (let i = 0; i < comb.length; i++) s += String.fromCharCode(comb[i]);
+    return btoa(s);
+  }
+  async function decSig(key, b64) {
+    try {
+      const bin = atob(b64.trim());
+      const comb = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) comb[i] = bin.charCodeAt(i);
+      const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: comb.slice(0, 12) }, key, comb.slice(12));
+      return dec.decode(pt);
+    } catch { return null; }
+  }
+
+  let ws = null, pc = null, dc = null, joinTimer = null, pingTimer = null, cancelled = false;
+  let expectedTotal = 0, receivedTotal = 0, curFile = null, curParts = [], curCrc = 0, curWritable = null;
+  let lastTick = 0, lastBytes = 0, smoothBps = 0, completedCount = 0, dirHandle = null;
+  let recvChain = Promise.resolve();
+
+  function cleanup() {
+    if (joinTimer) { clearInterval(joinTimer); joinTimer = null; }
+    if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+    if (ws) { try { ws.close(); } catch {} ws = null; }
+    if (dc) { try { dc.close(); } catch {} dc = null; }
+    if (pc) { try { pc.close(); } catch {} pc = null; }
+  }
+
+  function updateProgress(force) {
+    const now = performance.now(), dt = (now - lastTick) / 1000;
+    if (force || dt >= 0.16) {
+      if (dt > 0.05) {
+        const bps = Math.max(0, (receivedTotal - lastBytes) / dt);
+        smoothBps = smoothBps > 0 ? smoothBps * 0.65 + bps * 0.35 : bps;
+        lastTick = now; lastBytes = receivedTotal;
+      }
+      const frac = expectedTotal > 0 ? Math.min(1, receivedTotal / expectedTotal) : 0;
+      ringArc.style.strokeDashoffset = String(CIRC * (1 - frac));
+      pctText.textContent = Math.round(frac * 100) + "%";
+      spdText.textContent = fmtSpeed(smoothBps);
+      byteLine.textContent = fmtBytes(receivedTotal) + " / " + fmtBytes(expectedTotal);
+    }
+  }
+
+  function connectBroker(idx, subTopic, key, onMsg) {
+    return new Promise((resolve, reject) => {
+      if (idx >= BROKERS.length) return reject(new Error("Could not reach Wormhole signaling."));
+      const sock = new WebSocket(BROKERS[idx], "mqtt");
+      sock.binaryType = "arraybuffer";
+      let done = false;
+      const timer = setTimeout(() => { if (!done) { try { sock.close(); } catch {} reject(new Error("timeout")); } }, 8000);
+      sock.onopen = () => sock.send(encConnect("ssweb-" + Math.random().toString(16).slice(2, 10)));
+      sock.onmessage = async (ev) => {
+        for (const f of decMqtt(new Uint8Array(ev.data))) {
+          if (f.t === "connack") {
+            if (f.ok) sock.send(encSub(1, subTopic));
+            else { clearTimeout(timer); reject(new Error("connack fail")); }
+          } else if (f.t === "suback" && !done) {
+            done = true; clearTimeout(timer); resolve(sock);
+          } else if (f.t === "pub") {
+            const pt = await decSig(key, f.payload);
+            if (pt) onMsg(pt);
+          }
+        }
+      };
+      sock.onerror = () => { if (!done) { clearTimeout(timer); reject(new Error("ws error")); } };
+      sock.onclose = () => { if (!done) { clearTimeout(timer); reject(new Error("ws closed")); } };
+    }).catch(() => connectBroker(idx + 1, subTopic, key, onMsg));
+  }
+
+  async function joinCode() {
+    const code = codeInput.value.replace(/\D/g, "").slice(0, 6);
+    if (code.length !== 6) { setStatus("Enter a valid 6-digit code.", "err"); return; }
+    cancelled = false; completedCount = 0; receivedTotal = 0; lastTick = performance.now(); lastBytes = 0; smoothBps = 0;
+    findBtn.disabled = true;
+    setStatus("Connecting to Wormhole " + code.slice(0,3) + " " + code.slice(3) + "…");
+
+    try {
+      const base = await topicBase(code);
+      const txTopic = base + "/s", rxTopic = base + "/r";
+      const key = await roomKey(code);
+      const rxId = Math.random().toString(16).slice(2, 12);
+      const pendingCandidates = [];
+      let remoteSet = false;
+
+      const sendEnc = async (obj) => {
+        if (!ws || ws.readyState !== 1) return;
+        const env = await encSig(key, JSON.stringify(obj));
+        ws.send(encPub(txTopic, env));
+      };
+
+      const onMsg = async (pt) => {
+        if (cancelled) return;
+        let obj; try { obj = JSON.parse(pt); } catch { return; }
+        if (obj.t === "offer" && !remoteSet && (!obj.rxId || obj.rxId === rxId)) {
+          if (joinTimer) { clearInterval(joinTimer); joinTimer = null; }
+          remoteSet = true;
+          expectedTotal = obj.totalBytes || 0;
+          setStatus("Handshake found • opening encrypted P2P tunnel…");
+          pc = new RTCPeerConnection({ iceServers: STUN });
+          pc.onicecandidate = (ev) => {
+            if (ev.candidate && !cancelled) {
+              sendEnc({ t: "ice", role: "receiver", sdpMid: ev.candidate.sdpMid || "", sdpMLineIndex: ev.candidate.sdpMLineIndex || 0, candidate: ev.candidate.candidate });
+            }
+          };
+          pc.onconnectionstatechange = () => {
+            if (pc && pc.connectionState === "failed") {
+              setStatus("Direct P2P blocked by strict mobile NAT. Try Wi-Fi or the Android app.", "err");
+              cleanup();
+            }
+          };
+          pc.ondatachannel = (ev) => {
+            dc = ev.channel; dc.binaryType = "arraybuffer";
+            dc.onopen = () => { if (ws) { try { ws.close(); } catch {} ws = null; } if (pingTimer) { clearInterval(pingTimer); pingTimer = null; } };
+            dc.onmessage = (msg) => {
+              if (cancelled) return;
+              if (typeof msg.data === "string") {
+                let m; try { m = JSON.parse(msg.data); } catch { return; }
+                if (m.t === "manifest") {
+                  expectedTotal = m.totalBytes || expectedTotal;
+                  senderLine.textContent = "From " + (m.sender || "Sensei Phone") + " • " + (m.files?.length || 0) + " file(s) • " + fmtBytes(expectedTotal);
+                  fileList.textContent = "";
+                  for (const f of (m.files || [])) {
+                    const row = document.createElement("div"); row.className = "file";
+                    const n = document.createElement("div"); n.className = "fname"; n.textContent = f.name;
+                    const s = document.createElement("div"); s.className = "fsize"; s.textContent = fmtBytes(f.size || 0);
+                    row.append(n, s); fileList.appendChild(row);
+                  }
+                  setStatus("Ready • click Accept & Receive");
+                  showOnly(previewView);
+                } else if (m.t === "file_start") {
+                  recvChain = recvChain.then(async () => {
+                    curFile = { name: m.name || "file", mime: m.mime || "application/octet-stream" };
+                    curParts = []; curCrc = 0; curWritable = null;
+                    activeFile.textContent = curFile.name;
+                    if (dirHandle) {
+                      try {
+                        const fh = await dirHandle.getFileHandle(curFile.name.replace(/[\\/:*?"<>|]/g, "_"), { create: true });
+                        curWritable = await fh.createWritable();
+                      } catch { curWritable = null; }
+                    }
+                  });
+                } else if (m.t === "file_end") {
+                  recvChain = recvChain.then(async () => {
+                    if (!curFile) return;
+                    const f = curFile; curFile = null;
+                    if (curWritable) { await curWritable.close(); curWritable = null; }
+                    else {
+                      const blob = new Blob(curParts, { type: f.mime }); curParts = [];
+                      const a = document.createElement("a"); const u = URL.createObjectURL(blob);
+                      a.href = u; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+                      setTimeout(() => URL.revokeObjectURL(u), 60000);
+                    }
+                    completedCount++; updateProgress(true);
+                  });
+                } else if (m.t === "done") {
+                  recvChain = recvChain.then(() => {
+                    ringArc.style.strokeDashoffset = "0"; ringArc.setAttribute("stroke", "#34d399");
+                    pctText.textContent = "100%"; spdText.textContent = "DONE";
+                    activeFile.textContent = completedCount + " file(s) saved!";
+                    setStatus("Direct encrypted P2P complete • Zero cloud storage", "ok");
+                    cancelBtn.textContent = "Done"; cleanup();
+                  });
+                } else if (m.t === "cancel") {
+                  setStatus(m.reason || "Sender cancelled.", "err"); cleanup();
+                }
+              } else {
+                const u8 = new Uint8Array(msg.data);
+                recvChain = recvChain.then(async () => {
+                  curCrc = crcUpdate(curCrc, u8); receivedTotal += u8.byteLength;
+                  if (curWritable) await curWritable.write(u8); else curParts.push(u8);
+                  updateProgress(false);
+                });
+              }
+            };
+          };
+          await pc.setRemoteDescription({ type: "offer", sdp: obj.sdp });
+          for (const c of pendingCandidates.splice(0)) pc.addIceCandidate(c).catch(() => {});
+          const ans = await pc.createAnswer();
+          await pc.setLocalDescription(ans);
+          await sendEnc({ t: "answer", rxId, sdp: ans.sdp });
+        } else if (obj.t === "ice" && obj.role === "sender") {
+          const cand = { sdpMid: obj.sdpMid, sdpMLineIndex: obj.sdpMLineIndex, candidate: obj.candidate };
+          if (pc && remoteSet) pc.addIceCandidate(cand).catch(() => {});
+          else pendingCandidates.push(cand);
+        }
+      };
+
+      ws = await connectBroker(0, rxTopic, key, onMsg);
+      pingTimer = setInterval(() => { if (ws && ws.readyState === 1) ws.send(new Uint8Array([0xC0, 0x00])); }, 18000);
+      sendEnc({ t: "join", rxId });
+      let tries = 1;
+      joinTimer = setInterval(() => {
+        if (remoteSet || tries++ >= 6) {
+          clearInterval(joinTimer); joinTimer = null;
+          if (!remoteSet) { setStatus("No active sender found for that code. Keep the sender screen open.", "err"); cleanup(); }
+          return;
+        }
+        sendEnc({ t: "join", rxId });
+      }, 2200);
+    } catch (err) {
+      setStatus(err?.message || "Connection failed.", "err");
+      cleanup();
+    } finally {
+      findBtn.disabled = false;
+    }
+  }
+
+  acceptBtn.onclick = async () => {
+    if ("showDirectoryPicker" in window && expectedTotal > 150 * 1024 * 1024) {
+      try { dirHandle = await window.showDirectoryPicker({ mode: "readwrite" }); } catch { dirHandle = null; }
+    }
+    ringArc.style.strokeDashoffset = String(CIRC); ringArc.setAttribute("stroke", "#f2f2f5");
+    pctText.textContent = "0%"; spdText.textContent = "LIVE"; activeFile.textContent = "Starting stream…";
+    cancelBtn.textContent = "Cancel"; setStatus("");
+    showOnly(transferView);
+    if (dc && dc.readyState === "open") dc.send(JSON.stringify({ t: "accept" }));
+  };
+  backBtn.onclick = () => { cancelled = true; try { dc?.send(JSON.stringify({ t: "decline" })); } catch {} cleanup(); showOnly(lookupView); setStatus(""); };
+  cancelBtn.onclick = () => { cancelled = true; try { dc?.send(JSON.stringify({ t: "cancel", reason: "Receiver closed" })); } catch {} cleanup(); showOnly(lookupView); setStatus(""); };
+  findBtn.onclick = joinCode;
+  codeInput.onkeydown = (e) => { if (e.key === "Enter") joinCode(); };
+
+  const hashCode = (location.hash || "").replace(/\D/g, "").slice(0, 6);
+  if (hashCode.length === 6) { codeInput.value = hashCode; joinCode(); }
+})();
+</script>
+</body>
+</html>

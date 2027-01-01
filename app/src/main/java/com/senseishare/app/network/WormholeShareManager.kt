@@ -80,6 +80,7 @@ class WormholeShareManager(
     private val onHistoryAdded: (TransferHistoryRecord) -> Unit
 ) {
     private val signaling = WormholeSignalingClient()
+    private val mqttClient = MqttSignalClient(scope)
 
     private val _sessionState = MutableStateFlow<WormholeSessionState>(WormholeSessionState.Idle)
     val sessionState: StateFlow<WormholeSessionState> = _sessionState.asStateFlow()
@@ -104,6 +105,9 @@ class WormholeShareManager(
     private var activeRoomCode: String? = null
     private var activeHostToken: String? = null
     private var activeServerUrl: String? = null
+    private var instantMode: Boolean = false
+    @Volatile
+    private var instantTxTopic: String? = null
     private var isRoomDeleted = AtomicBoolean(false)
     private var cancelled = AtomicBoolean(false)
     private var remoteDescSet = AtomicBoolean(false)
@@ -267,8 +271,28 @@ class WormholeShareManager(
     }
 
     private fun sendIceCandidateToServer(role: String, candidate: IceCandidate) {
-        val server = activeServerUrl
         val code = activeRoomCode
+        if (instantMode) {
+            val topic = instantTxTopic
+            if (code == null || topic == null) {
+                synchronized(pendingLocalCandidates) {
+                    pendingLocalCandidates.add(candidate)
+                }
+                return
+            }
+            val msg = JSONObject().apply {
+                put("t", "ice")
+                put("role", role)
+                put("sdpMid", candidate.sdpMid ?: "")
+                put("sdpMLineIndex", candidate.sdpMLineIndex)
+                put("candidate", candidate.sdp)
+            }.toString()
+            scope.launch(Dispatchers.IO) {
+                mqttClient.publishEncrypted(code, topic, msg)
+            }
+            return
+        }
+        val server = activeServerUrl
         if (server == null || code == null) {
             synchronized(pendingLocalCandidates) {
                 pendingLocalCandidates.add(candidate)
@@ -358,8 +382,9 @@ class WormholeShareManager(
     }
 
     /**
-     * Sender flow: opens a 6-digit Wormhole room on the Cloudflare Worker and waits for a receiver
-     * (either another Sensei Share phone OR the cross-platform browser receiver).
+     * Sender flow:
+     * - Default (zero setup): opens an instant encrypted 6-digit Wormhole via dual-broker MQTT-WSS + WebRTC.
+     * - Optional custom Worker URL: uses your self-hosted Cloudflare Worker + optional TURN relay.
      */
     fun startSending(files: List<SharedFileItem>) {
         if (files.isEmpty()) {
@@ -369,11 +394,13 @@ class WormholeShareManager(
         val rawServer = settingsProvider().wormholeServerUrl
         val serverUrl = WormholeProtocol.normalizeServerUrl(rawServer)
         if (serverUrl == null) {
-            _sessionState.value = WormholeSessionState.Error("Add your Wormhole signaling server URL first")
+            startInstantSending(files)
             return
         }
 
         closeSession(clearOverlay = true)
+        instantMode = false
+        instantTxTopic = null
         cancelled.set(false)
         isRoomDeleted.set(false)
         remoteDescSet.set(false)
@@ -698,11 +725,18 @@ class WormholeShareManager(
      * straight into `Downloads/SenseiShare` with live CRC32 verification.
      */
     fun joinAndReceive(target: WormholeTarget) {
+        if (target.isInstant) {
+            joinInstantAndReceive(target.code)
+            return
+        }
+        val targetServerUrl = target.serverUrl ?: return
         closeSession(clearOverlay = true)
+        instantMode = false
+        instantTxTopic = null
         cancelled.set(false)
         isRoomDeleted.set(true) // Receiver never deletes host room
         remoteDescSet.set(false)
-        activeServerUrl = target.serverUrl
+        activeServerUrl = targetServerUrl
         activeRoomCode = target.code
         activeHostToken = null
 
@@ -727,7 +761,7 @@ class WormholeShareManager(
 
         sessionJob = scope.launch(Dispatchers.IO) {
             try {
-                val room = signaling.getRoom(target.serverUrl, target.code)
+                val room = signaling.getRoom(targetServerUrl, target.code)
                 val pcFactory = ensureFactory()
                 val rtcConfig = PeerConnection.RTCConfiguration(toWebRtcIceServers(room.iceServers)).apply {
                     sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
@@ -791,14 +825,14 @@ class WormholeShareManager(
 
                 val answer = pc.awaitCreateAnswer()
                 pc.awaitSetLocal(answer)
-                signaling.postAnswer(target.serverUrl, target.code, answer.description)
+                signaling.postAnswer(targetServerUrl, target.code, answer.description)
                 flushPendingLocalCandidates("receiver")
 
                 var lastId = 0L
                 pollJob = launch(Dispatchers.IO) {
                     while (isActive && !cancelled.get() && !openDeferred.isCompleted) {
                         val poll = try {
-                            signaling.pollSignals(target.serverUrl, target.code, "receiver", null, lastId)
+                            signaling.pollSignals(targetServerUrl, target.code, "receiver", null, lastId)
                         } catch (_: Exception) {
                             null
                         }
@@ -1080,6 +1114,9 @@ class WormholeShareManager(
         if (cancelJob && jobToCancel != null) {
             jobToCancel.cancel()
         }
+        mqttClient.close()
+        instantTxTopic = null
+        instantMode = false
         deleteRoomOnce()
         try { dataChannel?.unregisterObserver() } catch (_: Exception) {}
         try { dataChannel?.close() } catch (_: Exception) {}
@@ -1102,6 +1139,437 @@ class WormholeShareManager(
             _activeTransfer.value = null
         }
         releaseLocks()
+    }
+
+    /**
+     * Zero-setup sender flow: opens a fresh 6-digit encrypted room directly on built-in
+     * TLS MQTT-WSS signaling (`broker.emqx.io` with automatic `broker.hivemq.com` failover).
+     * Zero Cloudflare account, zero server URL, zero config required.
+     */
+    private fun startInstantSending(files: List<SharedFileItem>) {
+        closeSession(clearOverlay = true)
+        cancelled.set(false)
+        isRoomDeleted.set(true)
+        remoteDescSet.set(false)
+        instantMode = true
+
+        val code = (100000 + java.security.SecureRandom().nextInt(900000)).toString()
+        val topicBase = MqttSignalCodec.deriveTopicBase(code)
+        val senderTopic = "$topicBase/s"
+        val receiverTopic = "$topicBase/r"
+        activeRoomCode = code
+        instantTxTopic = receiverTopic
+
+        val snapshot = files.toList()
+        val remoteFiles = snapshot.mapIndexed { idx, item ->
+            RemoteFileInfo(idx, item.name, item.sizeBytes, item.mimeType)
+        }
+        val totalBytes = snapshot.sumOf { it.sizeBytes }
+        val senderName = settingsProvider().deviceName.ifBlank { "Sensei Device" }
+        val expiresAt = System.currentTimeMillis() + 30 * 60_000L
+
+        _sessionState.value = WormholeSessionState.Creating("Creating instant 6-digit code…")
+
+        sessionJob = scope.launch(Dispatchers.IO) {
+            try {
+                val pcFactory = ensureFactory()
+                val rtcConfig = PeerConnection.RTCConfiguration(
+                    toWebRtcIceServers(WormholeProtocol.DEFAULT_STUN_SERVERS)
+                ).apply {
+                    sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+                }
+
+                val channelOpenDeferred = CompletableDeferred<Unit>()
+                val receiverAcceptDeferred = CompletableDeferred<Boolean>()
+                acceptDecision = receiverAcceptDeferred
+                var activeRxId: String? = null
+
+                val pc = pcFactory.createPeerConnection(
+                    rtcConfig,
+                    baseObserver(
+                        role = "sender",
+                        onStateText = { note ->
+                            val cur = _sessionState.value
+                            if (cur is WormholeSessionState.Waiting) {
+                                _sessionState.value = cur.copy(peerState = note)
+                            }
+                        },
+                        onConnectionFailed = {
+                            if (!cancelled.get() && !channelOpenDeferred.isCompleted) {
+                                channelOpenDeferred.completeExceptionally(
+                                    IllegalStateException("Direct P2P blocked by strict mobile NAT. Try Wi-Fi or optional TURN server in Settings.")
+                                )
+                            }
+                        }
+                    )
+                ) ?: throw IllegalStateException("Could not create WebRTC PeerConnection")
+                peerConnection = pc
+
+                val dc = pc.createDataChannel(
+                    WormholeProtocol.DATA_CHANNEL_LABEL,
+                    DataChannel.Init().apply { ordered = true }
+                )
+                dataChannel = dc
+                dc.registerObserver(object : DataChannel.Observer {
+                    override fun onBufferedAmountChange(previousAmount: Long) {}
+                    override fun onStateChange() {
+                        if (dc.state() == DataChannel.State.OPEN && !channelOpenDeferred.isCompleted) {
+                            channelOpenDeferred.complete(Unit)
+                        } else if (dc.state() == DataChannel.State.CLOSED && !receiverAcceptDeferred.isCompleted) {
+                            receiverAcceptDeferred.complete(false)
+                        }
+                    }
+
+                    override fun onMessage(buffer: DataChannel.Buffer) {
+                        if (buffer.binary) return
+                        val bytes = ByteArray(buffer.data.remaining())
+                        buffer.data.get(bytes)
+                        when (WormholeProtocol.parseControl(String(bytes, Charsets.UTF_8))) {
+                            WormholeControl.Accept -> receiverAcceptDeferred.complete(true)
+                            WormholeControl.Decline -> receiverAcceptDeferred.complete(false)
+                            is WormholeControl.Cancel -> {
+                                cancelled.set(true)
+                                receiverAcceptDeferred.complete(false)
+                            }
+                            else -> {}
+                        }
+                    }
+                })
+
+                val offer = pc.awaitCreateOffer()
+                pc.awaitSetLocal(offer)
+
+                mqttClient.connectAndSubscribe(
+                    code = code,
+                    subTopic = senderTopic,
+                    onEncryptedMessage = { _, plaintext ->
+                        try {
+                            val obj = JSONObject(plaintext)
+                            when (obj.optString("t")) {
+                                "join" -> {
+                                    val rxId = obj.optString("rxId").takeIf { it.isNotBlank() } ?: return@connectAndSubscribe
+                                    if (activeRxId == null || activeRxId == rxId) {
+                                        activeRxId = rxId
+                                        val offerMsg = JSONObject().apply {
+                                            put("t", "offer")
+                                            put("rxId", rxId)
+                                            put("senderName", senderName)
+                                            put("fileCount", snapshot.size)
+                                            put("totalBytes", totalBytes)
+                                            put("sdp", offer.description)
+                                        }.toString()
+                                        scope.launch(Dispatchers.IO) {
+                                            mqttClient.publishEncrypted(code, receiverTopic, offerMsg)
+                                            flushPendingLocalCandidates("sender")
+                                        }
+                                        val cur = _sessionState.value
+                                        if (cur is WormholeSessionState.Waiting) {
+                                            _sessionState.value = cur.copy(peerState = "Receiver joined • negotiating P2P…")
+                                        }
+                                    }
+                                }
+                                "answer" -> {
+                                    val sdp = obj.optString("sdp").takeIf { it.isNotBlank() } ?: return@connectAndSubscribe
+                                    if (remoteDescSet.compareAndSet(false, true)) {
+                                        scope.launch(Dispatchers.IO) {
+                                            try {
+                                                pc.awaitSetRemote(SessionDescription(SessionDescription.Type.ANSWER, sdp))
+                                                flushPendingRemoteCandidates(pc)
+                                            } catch (e: Exception) {
+                                                if (!channelOpenDeferred.isCompleted) {
+                                                    channelOpenDeferred.completeExceptionally(e)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                "ice" -> {
+                                    if (obj.optString("role") == "receiver") {
+                                        val cand = obj.optString("candidate").takeIf { it.isNotBlank() } ?: return@connectAndSubscribe
+                                        enqueueRemoteCandidate(
+                                            IceCandidate(obj.optString("sdpMid", ""), obj.optInt("sdpMLineIndex", 0), cand)
+                                        )
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {
+                        }
+                    },
+                    onDisconnected = { reason ->
+                        if (!cancelled.get() && !channelOpenDeferred.isCompleted) {
+                            channelOpenDeferred.completeExceptionally(IllegalStateException(reason))
+                        }
+                    }
+                )
+
+                val shareUrl = WormholeProtocol.buildInstantShareUrl(code)
+                _sessionState.value = WormholeSessionState.Waiting(
+                    code = code,
+                    shareUrl = shareUrl,
+                    expiresAtMs = expiresAt,
+                    turnEnabled = false,
+                    fileCount = snapshot.size,
+                    totalBytes = totalBytes,
+                    peerState = "Instant P2P ready • Waiting for receiver…"
+                )
+                _statusBanner.value = "Wormhole ${WormholeProtocol.formatCode(code)} ready!"
+
+                withTimeoutOrNull(30 * 60_000L) { channelOpenDeferred.await() }
+                    ?: throw IllegalStateException("Wormhole code expired before a receiver joined")
+
+                mqttClient.close()
+                _sessionState.value = WormholeSessionState.Idle
+                acquireLocks()
+
+                val peerLabel = "Wormhole Receiver"
+                _activeTransfer.value = TransferProgress(
+                    direction = TransferDirection.SENT,
+                    peerName = peerLabel,
+                    mode = ShareMode.WORMHOLE,
+                    currentFileName = "Waiting for receiver to accept…",
+                    currentFileIndex = 1,
+                    totalFiles = snapshot.size,
+                    transferredBytes = 0L,
+                    totalBytes = totalBytes,
+                    speedBytesPerSec = 0L,
+                    status = TransferStatus.CONNECTING,
+                    statusNote = "Encrypted WebRTC • Instant P2P"
+                )
+
+                sendControl(dc, WormholeProtocol.encodeManifest(senderName, remoteFiles, totalBytes))
+                val accepted = withTimeoutOrNull(90_000L) { receiverAcceptDeferred.await() } ?: false
+                if (!accepted || cancelled.get()) {
+                    sendControl(dc, WormholeProtocol.encodeCancel("Transfer declined or cancelled"))
+                    _activeTransfer.value = _activeTransfer.value?.copy(
+                        status = if (cancelled.get()) TransferStatus.CANCELLED else TransferStatus.FAILED,
+                        errorMessage = if (cancelled.get()) null else "Receiver declined transfer"
+                    )
+                    closeSession(clearOverlay = false, cancelJob = false)
+                    return@launch
+                }
+
+                streamFilesOverDataChannel(dc, snapshot, totalBytes, peerLabel, turnHint = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.message ?: "Wormhole failed"
+                _sessionState.value = WormholeSessionState.Error(msg)
+                if (_activeTransfer.value != null) {
+                    _activeTransfer.value = _activeTransfer.value?.copy(
+                        status = TransferStatus.FAILED,
+                        errorMessage = msg
+                    )
+                }
+                closeSession(clearOverlay = _activeTransfer.value == null, cancelJob = false)
+            }
+        }
+    }
+
+    /**
+     * Zero-setup receiver flow: joins any 6-digit Wormhole code directly via encrypted MQTT-WSS.
+     */
+    private fun joinInstantAndReceive(code: String) {
+        closeSession(clearOverlay = true)
+        cancelled.set(false)
+        isRoomDeleted.set(true)
+        remoteDescSet.set(false)
+        instantMode = true
+        activeRoomCode = code
+        activeServerUrl = null
+        activeHostToken = null
+
+        val topicBase = MqttSignalCodec.deriveTopicBase(code)
+        val senderTopic = "$topicBase/s"
+        val receiverTopic = "$topicBase/r"
+        instantTxTopic = senderTopic
+        val rxId = UUID.randomUUID().toString().replace("-", "").take(10)
+
+        _activeTransfer.value = TransferProgress(
+            direction = TransferDirection.RECEIVED,
+            peerName = "Wormhole ${WormholeProtocol.formatCode(code)}",
+            mode = ShareMode.WORMHOLE,
+            currentFileName = "Connecting to sender…",
+            currentFileIndex = 1,
+            totalFiles = 1,
+            transferredBytes = 0L,
+            totalBytes = 0L,
+            speedBytesPerSec = 0L,
+            status = TransferStatus.CONNECTING,
+            statusNote = "Opening encrypted signaling channel…"
+        )
+
+        val frameChannel = Channel<IncomingFrame>(capacity = 128)
+        val openDeferred = CompletableDeferred<DataChannel>()
+        val decisionDeferred = CompletableDeferred<Boolean>()
+        val offerDeferred = CompletableDeferred<JSONObject>()
+        acceptDecision = decisionDeferred
+
+        sessionJob = scope.launch(Dispatchers.IO) {
+            try {
+                mqttClient.connectAndSubscribe(
+                    code = code,
+                    subTopic = receiverTopic,
+                    onEncryptedMessage = { _, plaintext ->
+                        try {
+                            val obj = JSONObject(plaintext)
+                            when (obj.optString("t")) {
+                                "offer" -> {
+                                    if (!offerDeferred.isCompleted &&
+                                        (obj.optString("rxId").isBlank() || obj.optString("rxId") == rxId)
+                                    ) {
+                                        offerDeferred.complete(obj)
+                                    }
+                                }
+                                "ice" -> {
+                                    if (obj.optString("role") == "sender") {
+                                        val cand = obj.optString("candidate").takeIf { it.isNotBlank() } ?: return@connectAndSubscribe
+                                        enqueueRemoteCandidate(
+                                            IceCandidate(obj.optString("sdpMid", ""), obj.optInt("sdpMLineIndex", 0), cand)
+                                        )
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {
+                        }
+                    },
+                    onDisconnected = { reason ->
+                        if (!cancelled.get() && !openDeferred.isCompleted) {
+                            frameChannel.close()
+                            openDeferred.completeExceptionally(IllegalStateException(reason))
+                        }
+                    }
+                )
+
+                val joinMsg = JSONObject().apply {
+                    put("t", "join")
+                    put("rxId", rxId)
+                }.toString()
+                pollJob = launch(Dispatchers.IO) {
+                    repeat(6) {
+                        if (offerDeferred.isCompleted || cancelled.get()) return@launch
+                        mqttClient.publishEncrypted(code, senderTopic, joinMsg)
+                        delay(2_200L)
+                    }
+                }
+
+                val offerObj = withTimeoutOrNull(18_000L) { offerDeferred.await() }
+                    ?: throw IllegalStateException("No active sender found for code ${WormholeProtocol.formatCode(code)}. Keep the sender's screen open.")
+                pollJob?.cancel()
+
+                val offerSdp = offerObj.getString("sdp")
+                val senderName = offerObj.optString("senderName", "Sensei Peer")
+                val totalBytes = offerObj.optLong("totalBytes", 0L)
+                val fileCount = offerObj.optInt("fileCount", 1).coerceAtLeast(1)
+
+                val pcFactory = ensureFactory()
+                val rtcConfig = PeerConnection.RTCConfiguration(
+                    toWebRtcIceServers(WormholeProtocol.DEFAULT_STUN_SERVERS)
+                ).apply {
+                    sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+                }
+
+                val pc = pcFactory.createPeerConnection(
+                    rtcConfig,
+                    baseObserver(
+                        role = "receiver",
+                        onDataChannelOpened = { channel ->
+                            dataChannel = channel
+                            channel.registerObserver(object : DataChannel.Observer {
+                                override fun onBufferedAmountChange(previousAmount: Long) {}
+                                override fun onStateChange() {
+                                    if (channel.state() == DataChannel.State.OPEN && !openDeferred.isCompleted) {
+                                        openDeferred.complete(channel)
+                                    } else if (channel.state() == DataChannel.State.CLOSED) {
+                                        frameChannel.close()
+                                    }
+                                }
+
+                                override fun onMessage(buffer: DataChannel.Buffer) {
+                                    val copy = ByteArray(buffer.data.remaining())
+                                    buffer.data.get(copy)
+                                    val frame = if (buffer.binary) {
+                                        IncomingFrame.Binary(copy)
+                                    } else {
+                                        IncomingFrame.Text(String(copy, Charsets.UTF_8))
+                                    }
+                                    try {
+                                        runBlocking { frameChannel.send(frame) }
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                            })
+                            if (channel.state() == DataChannel.State.OPEN && !openDeferred.isCompleted) {
+                                openDeferred.complete(channel)
+                            }
+                        },
+                        onStateText = { note ->
+                            val cur = _activeTransfer.value
+                            if (cur != null && cur.status == TransferStatus.CONNECTING) {
+                                _activeTransfer.value = cur.copy(statusNote = note)
+                            }
+                        },
+                        onConnectionFailed = {
+                            frameChannel.close()
+                            if (!cancelled.get() && !openDeferred.isCompleted) {
+                                openDeferred.completeExceptionally(
+                                    IllegalStateException("Direct P2P blocked by strict mobile NAT. Try Wi-Fi or optional TURN server in Settings.")
+                                )
+                            }
+                        }
+                    )
+                ) ?: throw IllegalStateException("Could not create WebRTC PeerConnection")
+                peerConnection = pc
+
+                pc.awaitSetRemote(SessionDescription(SessionDescription.Type.OFFER, offerSdp))
+                remoteDescSet.set(true)
+                flushPendingRemoteCandidates(pc)
+
+                val answer = pc.awaitCreateAnswer()
+                pc.awaitSetLocal(answer)
+                val ansMsg = JSONObject().apply {
+                    put("t", "answer")
+                    put("rxId", rxId)
+                    put("sdp", answer.description)
+                }.toString()
+                mqttClient.publishEncrypted(code, senderTopic, ansMsg)
+                flushPendingLocalCandidates("receiver")
+
+                val dc = withTimeoutOrNull(45_000L) { openDeferred.await() }
+                    ?: throw IllegalStateException("Timed out opening P2P tunnel")
+                mqttClient.close()
+                acquireLocks()
+
+                val stubRoom = WormholeRoomDetails(
+                    code = code,
+                    senderName = senderName,
+                    files = List(fileCount) { RemoteFileInfo(it, "File ${it + 1}", 0L, "application/octet-stream") },
+                    totalBytes = totalBytes,
+                    offerSdp = offerSdp,
+                    expiresAtMs = System.currentTimeMillis() + 30 * 60_000L,
+                    iceServers = WormholeProtocol.DEFAULT_STUN_SERVERS,
+                    turnEnabled = false
+                )
+                receiveFilesFromChannel(dc, frameChannel, stubRoom, decisionDeferred)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _incomingRequest.value = null
+                _activeTransfer.value = TransferProgress(
+                    direction = TransferDirection.RECEIVED,
+                    peerName = "Wormhole ${WormholeProtocol.formatCode(code)}",
+                    mode = ShareMode.WORMHOLE,
+                    currentFileName = "Could not connect",
+                    currentFileIndex = 1,
+                    totalFiles = 1,
+                    transferredBytes = 0L,
+                    totalBytes = 0L,
+                    speedBytesPerSec = 0L,
+                    status = TransferStatus.FAILED,
+                    errorMessage = e.message ?: "Wormhole connection failed"
+                )
+                closeSession(clearOverlay = false, cancelJob = false)
+            }
+        }
     }
 
     fun clearSessionError() {

@@ -68,9 +68,46 @@ class WormholeProtocolTest {
         assertEquals("556677", fromQr!!.code)
         assertEquals("https://qr.workers.dev", fromQr.serverUrl)
 
-        assertNull(WormholeProtocol.parseWormholeInput("482910", null))
+        val instantBare = WormholeProtocol.parseWormholeInput("482910", null)
+        assertNotNull(instantBare)
+        assertTrue(instantBare!!.isInstant)
+        assertEquals("482910", instantBare.code)
+
+        val instantHash = WormholeProtocol.parseWormholeInput("https://xyz-hub-team.github.io/SenseiShare/#778899")
+        assertNotNull(instantHash)
+        assertTrue(instantHash!!.isInstant)
+        assertEquals("778899", instantHash.code)
+
         assertTrue(WormholeProtocol.looksLikeBareCode("482-910"))
         assertFalse(WormholeProtocol.looksLikeBareCode("12345"))
+    }
+
+    @Test
+    fun mqttSignalCodec_roundTripsPacketsAndAesGcmEnvelope() {
+        val code = "482910"
+        val topic = com.senseishare.app.network.MqttSignalCodec.deriveTopicBase(code) + "/s"
+        assertTrue(topic.startsWith("senseishare/wh/v1/"))
+
+        val payload = """{"t":"offer","rxId":"abc123","sdp":"v=0\r\n"}"""
+        val encrypted = com.senseishare.app.network.MqttSignalCodec.encryptSignal(code, payload)
+        assertFalse(encrypted.contains("sdp"))
+        assertEquals(payload, com.senseishare.app.network.MqttSignalCodec.decryptSignal(code, encrypted))
+        assertNull(com.senseishare.app.network.MqttSignalCodec.decryptSignal("999999", encrypted))
+
+        val connBytes = com.senseishare.app.network.MqttSignalCodec.encodeConnect("ss-test-1")
+        assertEquals(0x10, connBytes[0].toInt() and 0xFF)
+        val subBytes = com.senseishare.app.network.MqttSignalCodec.encodeSubscribe(1, topic)
+        assertEquals(0x82, subBytes[0].toInt() and 0xFF)
+        val pubBytes = com.senseishare.app.network.MqttSignalCodec.encodePublish(topic, encrypted)
+        val decoded = com.senseishare.app.network.MqttSignalCodec.decodeFrames(
+            byteArrayOf(0x20, 0x02, 0x00, 0x00, 0x90.toByte(), 0x03, 0x00, 0x01, 0x00) + pubBytes
+        )
+        assertEquals(3, decoded.size)
+        val ack = decoded[0] as com.senseishare.app.network.MqttSignalCodec.ConnAck
+        assertTrue(ack.ok)
+        val pub = decoded[2] as com.senseishare.app.network.MqttSignalCodec.PublishFrame
+        assertEquals(topic, pub.topic)
+        assertEquals(payload, com.senseishare.app.network.MqttSignalCodec.decryptSignal(code, pub.payload))
     }
 
     @Test

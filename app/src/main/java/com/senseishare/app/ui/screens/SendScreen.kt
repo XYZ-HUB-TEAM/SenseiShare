@@ -527,10 +527,6 @@ fun SendScreen(
         // Live P2P Wormhole Card (internet remote WebRTC) OR local QR Share Portal Card
         if (isWormholeMode) {
             item {
-                var draftUrl by remember(wormholeServerUrl) { mutableStateOf(wormholeServerUrl) }
-                var testing by remember { mutableStateOf(false) }
-                var testMsg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -710,171 +706,68 @@ fun SendScreen(
                             )
                         }
                     } else {
-                        if (wormholeServerUrl.isBlank()) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(SenseiColors.Graphite)
-                                    .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(16.dp))
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "ONE-TIME SIGNALING SERVER SETUP",
-                                    color = SenseiColors.Pewter,
-                                    fontSize = 9.5.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    letterSpacing = 1.3.sp
-                                )
-                                Text(
-                                    text = "Deploy remote-worker/ from GitHub to Cloudflare Workers (free), then paste its URL below. Receivers don't need to configure anything.",
-                                    color = SenseiColors.Smoke,
-                                    fontSize = 11.sp
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(44.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(SenseiColors.Obsidian)
-                                            .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(12.dp))
-                                            .padding(horizontal = 12.dp),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        if (draftUrl.isEmpty()) {
-                                            Text(
-                                                text = "https://your-wormhole.workers.dev",
-                                                color = SenseiColors.Smoke,
-                                                fontSize = 11.sp,
-                                                fontFamily = FontFamily.Monospace,
-                                                maxLines = 1
-                                            )
-                                        }
-                                        BasicTextField(
-                                            value = draftUrl,
-                                            onValueChange = {
-                                                draftUrl = it
-                                                testMsg = null
-                                            },
-                                            singleLine = true,
-                                            textStyle = TextStyle(
-                                                color = SenseiColors.Titanium,
-                                                fontSize = 12.sp,
-                                                fontFamily = FontFamily.Monospace
-                                            ),
-                                            cursorBrush = SolidColor(SenseiColors.Titanium),
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .height(44.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(SenseiColors.Titanium)
-                                            .senseiBounceClick {
-                                                val normalized = WormholeProtocol.normalizeServerUrl(draftUrl)
-                                                if (normalized == null) {
-                                                    testMsg = false to "Enter a valid https:// workers.dev URL"
-                                                } else if (!testing) {
-                                                    testing = true
-                                                    scope.launch {
-                                                        val res = onTestWormholeServer(normalized)
-                                                        testing = false
-                                                        testMsg = res.ok to res.message
-                                                        if (res.ok) {
-                                                            onSaveWormholeServer(normalized)
-                                                            onShowToast("Wormhole server saved!")
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            .padding(horizontal = 14.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = if (testing) "•••" else "SAVE",
-                                            color = SenseiColors.Obsidian,
-                                            fontSize = 11.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                                if (testMsg != null) {
-                                    val (ok, msg) = testMsg!!
-                                    Text(
-                                        text = msg,
-                                        color = if (ok) SenseiColors.StatusReady else SenseiColors.StatusError,
-                                        fontSize = 11.sp,
-                                        fontFamily = FontFamily.Monospace
-                                    )
-                                }
-                            }
-                        } else {
-                            if (wormholeState is WormholeSessionState.Error) {
-                                Text(
-                                    text = wormholeState.message,
-                                    color = Color(0xFFFFB4AB),
-                                    fontSize = 12.sp,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                            if (wormholeState is WormholeSessionState.Creating) {
-                                Text(
-                                    text = wormholeState.message,
-                                    color = SenseiColors.Silver,
-                                    fontSize = 12.sp,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(if (files.isNotEmpty()) SenseiColors.Titanium else SenseiColors.Graphite)
-                                    .border(
-                                        1.dp,
-                                        if (files.isNotEmpty()) Color.Transparent else SenseiColors.Hairline,
-                                        RoundedCornerShape(16.dp)
-                                    )
-                                    .senseiBounceClick {
-                                        if (files.isEmpty()) {
-                                            onShowToast("Pick files, media, or apps first")
-                                        } else if (wormholeState !is WormholeSessionState.Creating) {
-                                            onStartWormhole()
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = when {
-                                        wormholeState is WormholeSessionState.Creating -> "OPENING WORMHOLE…"
-                                        files.isEmpty() -> "PICK FILES TO OPEN WORMHOLE"
-                                        else -> "OPEN WORMHOLE (${files.size} READY)"
-                                    },
-                                    color = if (files.isNotEmpty()) SenseiColors.Obsidian else SenseiColors.Ash,
-                                    fontSize = 12.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.2.sp
-                                )
-                            }
+                        if (wormholeState is WormholeSessionState.Error) {
                             Text(
-                                text = "Server: $wormholeServerUrl",
-                                color = SenseiColors.Smoke,
-                                fontSize = 10.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = wormholeState.message,
+                                color = Color(0xFFFFB4AB),
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
                             )
                         }
+                        if (wormholeState is WormholeSessionState.Creating) {
+                            Text(
+                                text = wormholeState.message,
+                                color = SenseiColors.Silver,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (files.isNotEmpty()) SenseiColors.Titanium else SenseiColors.Graphite)
+                                .border(
+                                    1.dp,
+                                    if (files.isNotEmpty()) Color.Transparent else SenseiColors.Hairline,
+                                    RoundedCornerShape(16.dp)
+                                )
+                                .senseiBounceClick {
+                                    if (files.isEmpty()) {
+                                        onShowToast("Pick files, media, or apps first")
+                                    } else if (wormholeState !is WormholeSessionState.Creating) {
+                                        onStartWormhole()
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = when {
+                                    wormholeState is WormholeSessionState.Creating -> "OPENING WORMHOLE…"
+                                    files.isEmpty() -> "PICK FILES TO OPEN WORMHOLE"
+                                    else -> "OPEN WORMHOLE (${files.size} READY)"
+                                },
+                                color = if (files.isNotEmpty()) SenseiColors.Obsidian else SenseiColors.Ash,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.2.sp
+                            )
+                        }
+                        Text(
+                            text = if (wormholeServerUrl.isBlank()) {
+                                "INSTANT • Zero setup • Encrypted E2EE signaling"
+                            } else {
+                                "Custom server: $wormholeServerUrl"
+                            },
+                            color = SenseiColors.Smoke,
+                            fontSize = 10.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
             }

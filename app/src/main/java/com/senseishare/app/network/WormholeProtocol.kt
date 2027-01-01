@@ -6,13 +6,16 @@ import org.json.JSONObject
 import java.util.zip.CRC32
 
 /**
- * Target parsed from a 6-digit Wormhole code, share link (`https://worker.dev/482910`),
- * or Sensei Share Wormhole QR payload.
+ * Target parsed from a 6-digit Wormhole code, instant web link (`.../#482910`),
+ * custom Worker share link (`https://worker.dev/482910`), or Sensei Share Wormhole QR payload.
+ * When [serverUrl] is null/blank, Sensei Share uses Zero-Setup Instant Signaling (MQTT-WSS + E2EE).
  */
 data class WormholeTarget(
-    val serverUrl: String,
+    val serverUrl: String? = null,
     val code: String
-)
+) {
+    val isInstant: Boolean get() = serverUrl.isNullOrBlank()
+}
 
 data class IceServerConfig(
     val urls: List<String>,
@@ -52,7 +55,7 @@ sealed class WormholeControl {
 
 /**
  * Pure Kotlin protocol helpers for Sensei Share Live P2P Wormhole.
- * Matches the browser WebRTC receiver in `remote-worker/src/index.ts`.
+ * Matches both the zero-setup web receiver (`docs/index.html`) and optional `remote-worker/`.
  */
 object WormholeProtocol {
     const val DATA_CHANNEL_LABEL = "sensei-wormhole"
@@ -64,6 +67,7 @@ object WormholeProtocol {
 
     val ROOM_CODE_REGEX = Regex("""^\d{6}$""")
     private val SHARE_URL_REGEX = Regex("""^(https?://[^/?#]+)(?:/(\d{6}))/?$""", RegexOption.IGNORE_CASE)
+    private val HASH_CODE_REGEX = Regex("""#(\d{6})\b""")
     private val LOCAL_HOST_REGEX = Regex("""^(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$""", RegexOption.IGNORE_CASE)
 
     val DEFAULT_STUN_SERVERS = listOf(
@@ -97,6 +101,9 @@ object WormholeProtocol {
     fun buildShareUrl(serverUrl: String, code: String): String =
         "${serverUrl.trimEnd('/')}/${code.trim()}"
 
+    fun buildInstantShareUrl(code: String): String =
+        "${MqttSignalCodec.DEFAULT_WEB_RECEIVER_URL}#${code.trim()}"
+
     fun formatCode(code: String): String {
         val digits = code.filter { it.isDigit() }
         return if (digits.length == 6) "${digits.substring(0, 3)} ${digits.substring(3, 6)}" else code
@@ -107,9 +114,10 @@ object WormholeProtocol {
 
     /**
      * Parses:
-     * - Plain 6-digit code (`482910` or `482 910`) using [defaultServerUrl]
-     * - Direct Wormhole share URL (`https://sensei-wormhole.example.workers.dev/482910`)
-     * - JSON Sensei Share QR payload containing `wormholeCode` & `wormholeServer`
+     * - Plain 6-digit code (`482910` or `482 910`) — uses custom [defaultServerUrl] if set, else Zero-Setup Instant
+     * - Instant browser link (`https://xyz-hub-team.github.io/SenseiShare/#482910`)
+     * - Custom Worker link (`https://sensei-wormhole.example.workers.dev/482910`)
+     * - JSON Sensei Share QR payload containing `wormholeCode` (and optional `wormholeServer`)
      */
     fun parseWormholeInput(raw: String?, defaultServerUrl: String? = null): WormholeTarget? {
         val trimmed = raw?.trim().orEmpty()
@@ -121,8 +129,8 @@ object WormholeProtocol {
                 val obj = JSONObject(trimmed)
                 if (obj.optString("app") != "sensei_share") return null
                 val code = cleanCodeDigits(obj.optString("wormholeCode"))
-                val server = normalizeServerUrl(obj.optString("wormholeServer").ifBlank { defaultServerUrl })
-                if (ROOM_CODE_REGEX.matches(code) && server != null) {
+                val server = normalizeServerUrl(obj.optString("wormholeServer").ifBlank { null })
+                if (ROOM_CODE_REGEX.matches(code)) {
                     WormholeTarget(serverUrl = server, code = code)
                 } else {
                     null
@@ -132,7 +140,15 @@ object WormholeProtocol {
             }
         }
 
-        // Case 2: Full share URL `https://your-worker.workers.dev/482910`
+        // Case 2: Instant web receiver hash link `https://.../#482910`
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            val hashMatch = HASH_CODE_REGEX.find(trimmed)
+            if (hashMatch != null) {
+                return WormholeTarget(serverUrl = null, code = hashMatch.groupValues[1])
+            }
+        }
+
+        // Case 3: Custom Worker share URL `https://your-worker.workers.dev/482910`
         val urlMatch = SHARE_URL_REGEX.find(trimmed)
         if (urlMatch != null) {
             val server = normalizeServerUrl(urlMatch.groupValues[1])
@@ -142,17 +158,16 @@ object WormholeProtocol {
             }
         }
 
-        // Case 3: Plain 6-digit code (allows space or hyphen formatting like `482 910` / `482-910`)
+        // Case 4: Plain 6-digit code (allows space or hyphen formatting like `482 910` / `482-910`)
         val digitsOnly = trimmed.replace(" ", "").replace("-", "")
         if (ROOM_CODE_REGEX.matches(digitsOnly)) {
-            val server = normalizeServerUrl(defaultServerUrl) ?: return null
+            val server = normalizeServerUrl(defaultServerUrl)
             return WormholeTarget(serverUrl = server, code = digitsOnly)
         }
 
         return null
     }
 
-    /** Looks for a 6-digit code even when no default server is saved yet, so UI can show an accurate error. */
     fun looksLikeBareCode(raw: String?): Boolean {
         val digitsOnly = raw?.trim()?.replace(" ", "")?.replace("-", "").orEmpty()
         return ROOM_CODE_REGEX.matches(digitsOnly)

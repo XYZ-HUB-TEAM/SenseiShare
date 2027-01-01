@@ -500,8 +500,6 @@ fun ReceiveScreen(
                                 )
                                 if (wh != null) {
                                     onWormholeJoin(wh)
-                                } else if (com.senseishare.app.network.WormholeProtocol.looksLikeBareCode(manualInput)) {
-                                    onShowMessage("Paste the full share link or add your Wormhole server URL in Settings")
                                 } else {
                                     val parsed = SharePayload.parse(manualInput)
                                     if (parsed != null) {

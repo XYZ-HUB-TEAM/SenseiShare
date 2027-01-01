@@ -554,10 +554,7 @@ private fun SenseiShareRoot(
                             cameraPermLauncher.launch(Manifest.permission.CAMERA)
                         },
                         onPayloadScanned = { payload ->
-                            if (payload.mode == ShareMode.WORMHOLE &&
-                                !payload.wormholeCode.isNullOrBlank() &&
-                                !payload.wormholeServer.isNullOrBlank()
-                            ) {
+                            if (payload.mode == ShareMode.WORMHOLE && !payload.wormholeCode.isNullOrBlank()) {
                                 wormhole.joinAndReceive(
                                     com.senseishare.app.network.WormholeTarget(
                                         serverUrl = payload.wormholeServer,
