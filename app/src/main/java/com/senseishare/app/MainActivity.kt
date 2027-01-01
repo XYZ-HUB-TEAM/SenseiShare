@@ -685,28 +685,10 @@ private fun SenseiShareRoot(
             }
         }
 
-        // Modals & Overlays
+        // Modals & Overlays (IncomingRequestSheet MUST render above TransferProgressOverlay so Accept/Decline is never hidden behind WAIT!)
         if (!showSplash) {
-            IncomingRequestSheet(
-                request = incomingReq,
-                onAccept = {
-                    if (wormholeIncomingReq != null) {
-                        wormhole.respondToIncomingRequest(true)
-                    } else {
-                        engine.respondToIncomingRequest(true)
-                    }
-                },
-                onDecline = {
-                    if (wormholeIncomingReq != null) {
-                        wormhole.respondToIncomingRequest(false)
-                    } else {
-                        engine.respondToIncomingRequest(false)
-                    }
-                }
-            )
-
             TransferProgressOverlay(
-                progress = activeTransfer,
+                progress = if (incomingReq != null) null else activeTransfer,
                 onCancel = {
                     if (wormholeTransfer != null) {
                         wormhole.cancelActiveTransfer()
@@ -724,6 +706,24 @@ private fun SenseiShareRoot(
                     scannerResetKey++
                 },
                 onOpenWifiSettings = openWifiSettings
+            )
+
+            IncomingRequestSheet(
+                request = incomingReq,
+                onAccept = {
+                    if (wormholeIncomingReq != null) {
+                        wormhole.respondToIncomingRequest(true)
+                    } else {
+                        engine.respondToIncomingRequest(true)
+                    }
+                },
+                onDecline = {
+                    if (wormholeIncomingReq != null) {
+                        wormhole.respondToIncomingRequest(false)
+                    } else {
+                        engine.respondToIncomingRequest(false)
+                    }
+                }
             )
 
             SettingsSheet(

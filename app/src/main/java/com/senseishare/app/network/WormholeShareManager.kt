@@ -568,17 +568,25 @@ class WormholeShareManager(
                     direction = TransferDirection.SENT,
                     peerName = peerLabel,
                     mode = ShareMode.WORMHOLE,
-                    currentFileName = "Waiting for receiver to accept…",
+                    currentFileName = "Connected! Waiting for Accept…",
                     currentFileIndex = 1,
                     totalFiles = snapshot.size,
                     transferredBytes = 0L,
                     totalBytes = totalBytes,
                     speedBytesPerSec = 0L,
                     status = TransferStatus.CONNECTING,
-                    statusNote = if (relayUsedHint) "Encrypted WebRTC • TURN fallback ready" else "Encrypted WebRTC • Direct P2P"
+                    statusNote = "Ask receiver to tap ACCEPT"
                 )
 
-                sendControl(dc, WormholeProtocol.encodeManifest(senderName, remoteFiles, totalBytes))
+                val manifestJson = WormholeProtocol.encodeManifest(senderName, remoteFiles, totalBytes)
+                var manifestSent = sendControl(dc, manifestJson)
+                if (!manifestSent) {
+                    delay(200L)
+                    manifestSent = sendControl(dc, manifestJson)
+                }
+                if (!manifestSent) {
+                    throw IllegalStateException("Connected, but failed to send file list over DataChannel")
+                }
                 val accepted = withTimeoutOrNull(90_000L) { receiverAcceptDeferred.await() } ?: false
                 if (!accepted || cancelled.get()) {
                     sendControl(dc, WormholeProtocol.encodeCancel("Transfer declined or cancelled"))
@@ -622,6 +630,19 @@ class WormholeShareManager(
         var lastUiMs = 0L
 
         try {
+            _activeTransfer.value = TransferProgress(
+                direction = TransferDirection.SENT,
+                peerName = peerLabel,
+                mode = ShareMode.WORMHOLE,
+                currentFileName = files.first().name,
+                currentFileIndex = 1,
+                totalFiles = files.size,
+                transferredBytes = 0L,
+                totalBytes = totalBytes.coerceAtLeast(1L),
+                speedBytesPerSec = 0L,
+                status = TransferStatus.ACTIVE,
+                statusNote = if (turnHint) "Encrypted WebRTC • TURN-ready" else "Encrypted WebRTC • Direct P2P"
+            )
             files.forEachIndexed { idx, item ->
                 if (cancelled.get()) throw CancellationException("Cancelled")
                 val info = RemoteFileInfo(idx, item.name, item.sizeBytes, item.mimeType)
