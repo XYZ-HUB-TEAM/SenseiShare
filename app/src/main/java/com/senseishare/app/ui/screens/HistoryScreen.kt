@@ -124,6 +124,7 @@ private fun modeLabel(mode: ShareMode): String = when (mode) {
     ShareMode.WIFI_LAN -> "Wi-Fi"
     ShareMode.HOTSPOT -> "Hotspot"
     ShareMode.BROWSER -> "Browser"
+    ShareMode.WORMHOLE -> "Wormhole"
 }
 
 @Composable

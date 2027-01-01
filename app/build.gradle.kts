@@ -12,8 +12,17 @@ android {
         applicationId = "com.senseishare.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.0.7"
+        versionCode = 9
+        versionName = "1.0.8"
+
+        val wormholeUrl = (project.findProperty("wormholeUrl") as? String).orEmpty()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "WORMHOLE_SERVER_URL", "\"$wormholeUrl\"")
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -77,6 +86,9 @@ dependencies {
 
     // Pure Kotlin/Java QR generation and camera decoding (100% offline, no Play Services)
     implementation("com.google.zxing:core:3.5.3")
+
+    // Core WebRTC engine for Live P2P Wormhole (encrypted direct DataChannel over the internet)
+    implementation("io.getstream:stream-webrtc-android:1.3.10")
 
     // CameraX for sleek in-app QR scanner
     val cameraxVersion = "1.4.0"

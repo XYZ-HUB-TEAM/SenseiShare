@@ -191,11 +191,11 @@ fun HomeScreen(
                 val modes = listOf(
                     ShareMode.WIFI_LAN to "Wi-Fi",
                     ShareMode.HOTSPOT to "Hotspot",
-                    ShareMode.BROWSER to "Web Link"
+                    ShareMode.WORMHOLE to "Wormhole"
                 )
                 val selectedIdx = when {
+                    activeMode == ShareMode.WORMHOLE -> 2
                     hotspotActive || activeMode == ShareMode.HOTSPOT -> 1
-                    activeMode == ShareMode.BROWSER -> 2
                     else -> 0
                 }
                 val animIdxState = androidx.compose.animation.core.animateFloatAsState(
@@ -245,7 +245,7 @@ fun HomeScreen(
                                     val icon = when (mode) {
                                         ShareMode.WIFI_LAN -> Icons.Rounded.Wifi
                                         ShareMode.HOTSPOT -> Icons.Rounded.WifiTethering
-                                        ShareMode.BROWSER -> Icons.Rounded.Language
+                                        ShareMode.BROWSER, ShareMode.WORMHOLE -> Icons.Rounded.Language
                                     }
                                     Row(
                                         modifier = Modifier

@@ -67,9 +67,11 @@ fun ReceiveScreen(
     isSubnetProbing: Boolean = false,
     scanPaused: Boolean = false,
     scannerResetKey: Int = 0,
+    wormholeServerUrl: String = "",
     onRequestCameraPermission: () -> Unit,
     onPayloadScanned: (SharePayload) -> Unit,
     onWifiQrScanned: (HotspotCredentials) -> Unit,
+    onWormholeJoin: (com.senseishare.app.network.WormholeTarget) -> Unit = {},
     onPeerTap: (NearbyPeer) -> Unit = {},
     onRefreshRadar: () -> Unit = {},
     onOpenWifiSettings: () -> Unit = {},
@@ -164,12 +166,17 @@ fun ReceiveScreen(
                             scanPaused = scanPaused,
                             resetKey = scannerResetKey,
                             onQrDetected = { raw ->
-                                val parsed = SharePayload.parse(raw)
-                                val wifi = if (parsed == null) HotspotCredentials.parseWifiQr(raw) else null
+                                val wh = com.senseishare.app.network.WormholeProtocol.parseWormholeInput(
+                                    raw,
+                                    wormholeServerUrl
+                                )
+                                val parsed = if (wh == null) SharePayload.parse(raw) else null
+                                val wifi = if (wh == null && parsed == null) HotspotCredentials.parseWifiQr(raw) else null
                                 when {
+                                    wh != null -> onWormholeJoin(wh)
                                     parsed != null -> onPayloadScanned(parsed)
                                     wifi != null -> onWifiQrScanned(wifi)
-                                    else -> onShowMessage("Unrecognized QR — scan a Sensei Share or Wi-Fi QR")
+                                    else -> onShowMessage("Unrecognized QR — scan a Sensei Share, Wormhole, or Wi-Fi QR")
                                 }
                             }
                         )
@@ -411,7 +418,7 @@ fun ReceiveScreen(
             }
         }
 
-        // Manual IP / Browser Link Connector
+        // Unified Wormhole 6-Digit Code / Link / Local IP Connector
         item {
             Column(
                 modifier = Modifier
@@ -431,13 +438,19 @@ fun ReceiveScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "MANUAL LINK OR IP",
+                        text = "WORMHOLE CODE  •  LINK  •  IP",
                         color = SenseiColors.Pewter,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
-                        letterSpacing = 1.5.sp
+                        letterSpacing = 1.4.sp
                     )
                 }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Enter a 6-digit remote Wormhole code, paste a share link, or enter a local IP:port",
+                    color = SenseiColors.Smoke,
+                    fontSize = 11.sp
+                )
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -456,7 +469,7 @@ fun ReceiveScreen(
                     ) {
                         if (manualInput.isEmpty()) {
                             Text(
-                                text = "192.168.43.1:47561",
+                                text = "482 910  or  https://…",
                                 color = SenseiColors.Smoke,
                                 fontSize = 13.sp,
                                 fontFamily = FontFamily.Monospace
@@ -481,11 +494,21 @@ fun ReceiveScreen(
                             .clip(RoundedCornerShape(14.dp))
                             .background(SenseiColors.Titanium)
                             .senseiBounceClick {
-                                val parsed = SharePayload.parse(manualInput)
-                                if (parsed != null) {
-                                    onPayloadScanned(parsed)
+                                val wh = com.senseishare.app.network.WormholeProtocol.parseWormholeInput(
+                                    manualInput,
+                                    wormholeServerUrl
+                                )
+                                if (wh != null) {
+                                    onWormholeJoin(wh)
+                                } else if (com.senseishare.app.network.WormholeProtocol.looksLikeBareCode(manualInput)) {
+                                    onShowMessage("Paste the full share link or add your Wormhole server URL in Settings")
                                 } else {
-                                    onShowMessage("Enter a valid http:// link or IP:port")
+                                    val parsed = SharePayload.parse(manualInput)
+                                    if (parsed != null) {
+                                        onPayloadScanned(parsed)
+                                    } else {
+                                        onShowMessage("Enter a 6-digit code, Wormhole link, or local IP:port")
+                                    }
                                 }
                             }
                             .padding(horizontal = 18.dp),

@@ -38,11 +38,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Wifi
@@ -53,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,10 +64,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -78,11 +83,15 @@ import com.senseishare.app.model.NearbyPeer
 import com.senseishare.app.model.ShareMode
 import com.senseishare.app.model.SharePayload
 import com.senseishare.app.model.SharedFileItem
+import com.senseishare.app.network.WormholeHealthResult
+import com.senseishare.app.network.WormholeProtocol
+import com.senseishare.app.network.WormholeSessionState
 import com.senseishare.app.qr.QrCodeGenerator
 import com.senseishare.app.theme.SenseiColors
 import com.senseishare.app.ui.components.MediaThumbnail
 import com.senseishare.app.ui.components.senseiBounceClick
 import com.senseishare.app.ui.components.senseiEntrance
+import kotlinx.coroutines.launch
 
 @Composable
 fun SendScreen(
@@ -94,17 +103,26 @@ fun SendScreen(
     hotspotMessage: String?,
     hotspotStarting: Boolean = false,
     hotspotError: Boolean = false,
+    wormholeServerUrl: String = "",
+    wormholeState: WormholeSessionState = WormholeSessionState.Idle,
     onPickFiles: () -> Unit,
     onPickMedia: () -> Unit,
     onPickApps: () -> Unit = {},
     onRemoveFile: (SharedFileItem) -> Unit,
     onClearQueue: () -> Unit,
     onSelectMode: (ShareMode) -> Unit,
+    onSaveWormholeServer: (String) -> Unit = {},
+    onTestWormholeServer: suspend (String) -> WormholeHealthResult = {
+        WormholeHealthResult(false, false, "Unavailable")
+    },
+    onStartWormhole: () -> Unit = {},
+    onCloseWormhole: () -> Unit = {},
     onOpenWifiSettings: () -> Unit = {},
     onSendToPeer: (NearbyPeer) -> Unit,
     onShowToast: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showWifiQr by remember(hotspotCreds?.ssid) { mutableStateOf(false) }
 
     val emblemBitmap = remember(context) {
@@ -117,15 +135,19 @@ fun SendScreen(
 
     val totalBytes = remember(files) { files.sumOf { it.sizeBytes } }
 
-    // QR contents switch cleanly between Sensei/Browser Link QR and standard Wi-Fi join QR
-    val qrContent = remember(sharePayload, hotspotCreds, showWifiQr) {
+    val waitingWormhole = wormholeState as? WormholeSessionState.Waiting
+    val isWormholeMode = activeMode == ShareMode.WORMHOLE
+
+    // QR contents switch cleanly between Wormhole URL, Sensei/Browser Link QR, and standard Wi-Fi join QR
+    val qrContent = remember(sharePayload, hotspotCreds, showWifiQr, isWormholeMode, waitingWormhole?.shareUrl) {
         when {
+            isWormholeMode -> waitingWormhole?.shareUrl
             showWifiQr && hotspotCreds != null -> hotspotCreds.toWifiQrString()
             sharePayload != null -> sharePayload.toJsonString()
             else -> null
         }
     }
-    val badgeType = if (showWifiQr && hotspotCreds != null) {
+    val badgeType = if (!isWormholeMode && showWifiQr && hotspotCreds != null) {
         QrCodeGenerator.CenterBadge.WIFI_ICON
     } else {
         QrCodeGenerator.CenterBadge.SENSEI_EMBLEM
@@ -180,23 +202,22 @@ fun SendScreen(
             }
         }
 
-        // Sliding Hybrid Mode Toggle: Wi-Fi/Browser vs Offline Hotspot (exact inner-track slider)
+        // Sliding 3-way Mode Toggle: Wi-Fi / Hotspot / Wormhole P2P
         item {
-            val isHotspot = activeMode == ShareMode.HOTSPOT
+            val modeItems = listOf(
+                ShareMode.WIFI_LAN to "Wi-Fi",
+                ShareMode.HOTSPOT to "Hotspot",
+                ShareMode.WORMHOLE to "Wormhole"
+            )
+            val selectedIdx = when (activeMode) {
+                ShareMode.HOTSPOT -> 1
+                ShareMode.WORMHOLE -> 2
+                else -> 0
+            }
             val slideIdxState = androidx.compose.animation.core.animateFloatAsState(
-                targetValue = if (isHotspot) 1f else 0f,
+                targetValue = selectedIdx.toFloat(),
                 animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f),
                 label = "sendModeSlide"
-            )
-            val wifiTint by androidx.compose.animation.animateColorAsState(
-                targetValue = if (!isHotspot) SenseiColors.Obsidian else SenseiColors.Ash,
-                animationSpec = tween(160),
-                label = "wifiModeTint"
-            )
-            val hsTint by androidx.compose.animation.animateColorAsState(
-                targetValue = if (isHotspot) SenseiColors.Obsidian else SenseiColors.Ash,
-                animationSpec = tween(160),
-                label = "hsModeTint"
             )
 
             Box(
@@ -210,62 +231,53 @@ fun SendScreen(
                     .padding(4.dp)
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val half = maxWidth / 2f
+                    val segW = maxWidth / 3f
                     Box(
                         modifier = Modifier
-                            .width(half)
+                            .width(segW)
                             .fillMaxHeight()
                             .graphicsLayer {
-                                translationX = slideIdxState.value * half.toPx()
+                                translationX = slideIdxState.value * segW.toPx()
                             }
                             .clip(RoundedCornerShape(12.dp))
                             .background(SenseiColors.Titanium)
                     )
                     Row(modifier = Modifier.fillMaxSize()) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .senseiBounceClick(scaleDown = 0.95f) { onSelectMode(ShareMode.WIFI_LAN) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Wifi,
-                                    contentDescription = null,
-                                    tint = wifiTint,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Wi-Fi / Browser",
-                                    color = wifiTint,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                        modeItems.forEachIndexed { idx, (mode, label) ->
+                            val isSel = idx == selectedIdx
+                            val tint by androidx.compose.animation.animateColorAsState(
+                                targetValue = if (isSel) SenseiColors.Obsidian else SenseiColors.Ash,
+                                animationSpec = tween(160),
+                                label = "modeTint_$idx"
+                            )
+                            val icon = when (mode) {
+                                ShareMode.WIFI_LAN -> Icons.Rounded.Wifi
+                                ShareMode.HOTSPOT -> Icons.Rounded.WifiTethering
+                                else -> Icons.Rounded.Language
                             }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .senseiBounceClick(scaleDown = 0.95f) { onSelectMode(ShareMode.HOTSPOT) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Rounded.WifiTethering,
-                                    contentDescription = null,
-                                    tint = hsTint,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Offline Hotspot",
-                                    color = hsTint,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .senseiBounceClick(scaleDown = 0.95f) { onSelectMode(mode) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = tint,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = label,
+                                        color = tint,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
@@ -512,6 +524,361 @@ fun SendScreen(
             }
         }
 
+        // Live P2P Wormhole Card (internet remote WebRTC) OR local QR Share Portal Card
+        if (isWormholeMode) {
+            item {
+                var draftUrl by remember(wormholeServerUrl) { mutableStateOf(wormholeServerUrl) }
+                var testing by remember { mutableStateOf(false) }
+                var testMsg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .senseiEntrance(120)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(SenseiColors.Carbon)
+                        .border(1.dp, SenseiColors.HairlineBright, RoundedCornerShape(28.dp))
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Language,
+                                contentDescription = null,
+                                tint = SenseiColors.Silver,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "LIVE P2P WORMHOLE",
+                                color = SenseiColors.Silver,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                letterSpacing = 1.6.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(SenseiColors.Slate)
+                                .border(0.8.dp, SenseiColors.Hairline, RoundedCornerShape(50))
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "ZERO CLOUD",
+                                color = SenseiColors.StatusReady,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Files stream directly phone → phone (or Android → iPhone/PC browser) over encrypted WebRTC. Nothing is uploaded or stored.",
+                        color = SenseiColors.Pewter,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center
+                    )
+
+                    if (waitingWormhole != null) {
+                        // Active 6-digit code + QR + Copyable Web Link
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color(0xFF13131A))
+                                .border(1.dp, SenseiColors.HairlineBright, RoundedCornerShape(20.dp))
+                                .padding(vertical = 16.dp, horizontal = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "SHARE THIS 6-DIGIT CODE",
+                                color = SenseiColors.Pewter,
+                                fontSize = 9.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                letterSpacing = 1.6.sp
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = WormholeProtocol.formatCode(waitingWormhole.code),
+                                color = SenseiColors.Titanium,
+                                fontSize = 36.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                letterSpacing = 4.sp,
+                                modifier = Modifier.senseiBounceClick {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("Wormhole Code", waitingWormhole.code))
+                                    onShowToast("Code copied!")
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = waitingWormhole.peerState + if (waitingWormhole.turnEnabled) " • TURN ready" else " • STUN P2P",
+                                color = SenseiColors.Silver,
+                                fontSize = 11.5.sp
+                            )
+                        }
+
+                        if (qrBitmap != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(204.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(Color(0xFFF4F4F6))
+                                    .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(22.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    bitmap = qrBitmap!!.asImageBitmap(),
+                                    contentDescription = "Sensei Wormhole QR",
+                                    filterQuality = FilterQuality.High,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            Text(
+                                text = "Scan with Sensei Share or any phone camera to open in browser",
+                                color = SenseiColors.Pewter,
+                                fontSize = 11.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(SenseiColors.Graphite)
+                                .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(14.dp))
+                                .senseiBounceClick {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("Sensei Wormhole Link", waitingWormhole.shareUrl))
+                                    onShowToast("Wormhole link copied!")
+                                }
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "BROWSER / APP LINK",
+                                    color = SenseiColors.Pewter,
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    letterSpacing = 1.sp
+                                )
+                                Text(
+                                    text = waitingWormhole.shareUrl,
+                                    color = SenseiColors.Titanium,
+                                    fontSize = 12.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Copy Wormhole link",
+                                tint = SenseiColors.Silver,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(SenseiColors.Charcoal)
+                                .border(1.dp, SenseiColors.HairlineBright, RoundedCornerShape(16.dp))
+                                .senseiBounceClick { onCloseWormhole() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "CLOSE WORMHOLE",
+                                color = SenseiColors.Titanium,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.4.sp
+                            )
+                        }
+                    } else {
+                        if (wormholeServerUrl.isBlank()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(SenseiColors.Graphite)
+                                    .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(16.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "ONE-TIME SIGNALING SERVER SETUP",
+                                    color = SenseiColors.Pewter,
+                                    fontSize = 9.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    letterSpacing = 1.3.sp
+                                )
+                                Text(
+                                    text = "Deploy remote-worker/ from GitHub to Cloudflare Workers (free), then paste its URL below. Receivers don't need to configure anything.",
+                                    color = SenseiColors.Smoke,
+                                    fontSize = 11.sp
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(44.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(SenseiColors.Obsidian)
+                                            .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(12.dp))
+                                            .padding(horizontal = 12.dp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (draftUrl.isEmpty()) {
+                                            Text(
+                                                text = "https://your-wormhole.workers.dev",
+                                                color = SenseiColors.Smoke,
+                                                fontSize = 11.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = draftUrl,
+                                            onValueChange = {
+                                                draftUrl = it
+                                                testMsg = null
+                                            },
+                                            singleLine = true,
+                                            textStyle = TextStyle(
+                                                color = SenseiColors.Titanium,
+                                                fontSize = 12.sp,
+                                                fontFamily = FontFamily.Monospace
+                                            ),
+                                            cursorBrush = SolidColor(SenseiColors.Titanium),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .height(44.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(SenseiColors.Titanium)
+                                            .senseiBounceClick {
+                                                val normalized = WormholeProtocol.normalizeServerUrl(draftUrl)
+                                                if (normalized == null) {
+                                                    testMsg = false to "Enter a valid https:// workers.dev URL"
+                                                } else if (!testing) {
+                                                    testing = true
+                                                    scope.launch {
+                                                        val res = onTestWormholeServer(normalized)
+                                                        testing = false
+                                                        testMsg = res.ok to res.message
+                                                        if (res.ok) {
+                                                            onSaveWormholeServer(normalized)
+                                                            onShowToast("Wormhole server saved!")
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            .padding(horizontal = 14.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (testing) "•••" else "SAVE",
+                                            color = SenseiColors.Obsidian,
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                if (testMsg != null) {
+                                    val (ok, msg) = testMsg!!
+                                    Text(
+                                        text = msg,
+                                        color = if (ok) SenseiColors.StatusReady else SenseiColors.StatusError,
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                            }
+                        } else {
+                            if (wormholeState is WormholeSessionState.Error) {
+                                Text(
+                                    text = wormholeState.message,
+                                    color = Color(0xFFFFB4AB),
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                            if (wormholeState is WormholeSessionState.Creating) {
+                                Text(
+                                    text = wormholeState.message,
+                                    color = SenseiColors.Silver,
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (files.isNotEmpty()) SenseiColors.Titanium else SenseiColors.Graphite)
+                                    .border(
+                                        1.dp,
+                                        if (files.isNotEmpty()) Color.Transparent else SenseiColors.Hairline,
+                                        RoundedCornerShape(16.dp)
+                                    )
+                                    .senseiBounceClick {
+                                        if (files.isEmpty()) {
+                                            onShowToast("Pick files, media, or apps first")
+                                        } else if (wormholeState !is WormholeSessionState.Creating) {
+                                            onStartWormhole()
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = when {
+                                        wormholeState is WormholeSessionState.Creating -> "OPENING WORMHOLE…"
+                                        files.isEmpty() -> "PICK FILES TO OPEN WORMHOLE"
+                                        else -> "OPEN WORMHOLE (${files.size} READY)"
+                                    },
+                                    color = if (files.isNotEmpty()) SenseiColors.Obsidian else SenseiColors.Ash,
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.2.sp
+                                )
+                            }
+                            Text(
+                                text = "Server: $wormholeServerUrl",
+                                color = SenseiColors.Smoke,
+                                fontSize = 10.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
         // Animated QR Share Portal Card
         item {
             Column(
@@ -722,9 +1089,10 @@ fun SendScreen(
                 }
             }
         }
+        }
 
         // Quick-Push Peer Strip
-        if (peers.isNotEmpty() && files.isNotEmpty()) {
+        if (!isWormholeMode && peers.isNotEmpty() && files.isNotEmpty()) {
             item {
                 Text(
                     text = "DIRECT PUSH TO PEER",

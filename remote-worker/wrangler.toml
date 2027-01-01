@@ -1,0 +1,19 @@
+name = "sensei-wormhole"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sensei-wormhole"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# Automatically purge expired rooms and signals every 15 minutes
+[triggers]
+crons = ["*/15 * * * *"]
+
+# Optional secrets (add via `npx wrangler secret put <NAME>` — never commit real values):
+#   TURN_KEY_ID       -> Cloudflare Realtime TURN key ID (optional CGNAT fallback)
+#   TURN_API_TOKEN    -> Cloudflare Realtime TURN API token (optional CGNAT fallback)
+#   CUSTOM_TURN_URLS  -> Comma-separated turn:/turns: URLs (e.g. Metered / coturn)
+#   CUSTOM_TURN_USER  -> Username for custom TURN server
+#   CUSTOM_TURN_PASS  -> Credential/password for custom TURN server

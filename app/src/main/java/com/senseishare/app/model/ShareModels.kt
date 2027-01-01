@@ -15,7 +15,8 @@ enum class AppTab(val label: String) {
 enum class ShareMode(val badge: String, val subtitle: String) {
     WIFI_LAN("WI-FI LAN", "Same Wi-Fi • NSD + HTTP"),
     HOTSPOT("OFFLINE HOTSPOT", "No router • LocalOnlyHotspot"),
-    BROWSER("BROWSER LINK", "Any phone or PC can open")
+    BROWSER("BROWSER LINK", "Any phone or PC can open"),
+    WORMHOLE("WORMHOLE P2P", "Internet • Direct WebRTC")
 }
 
 enum class TransferDirection { SENT, RECEIVED }
@@ -159,12 +160,14 @@ data class SharePayload(
     val totalBytes: Long,
     val hotspotSsid: String? = null,
     val hotspotPassword: String? = null,
-    val hotspotSecurity: String? = null
+    val hotspotSecurity: String? = null,
+    val wormholeCode: String? = null,
+    val wormholeServer: String? = null
 ) {
     fun toJsonString(): String {
         val obj = JSONObject().apply {
             put("app", "sensei_share")
-            put("v", 2)
+            put("v", 3)
             put("url", url)
             put("name", deviceName)
             put("mode", mode.name)
@@ -174,11 +177,15 @@ data class SharePayload(
             if (!hotspotSsid.isNullOrBlank()) put("ssid", hotspotSsid)
             if (!hotspotPassword.isNullOrBlank()) put("pass", hotspotPassword)
             if (!hotspotSecurity.isNullOrBlank()) put("sec", hotspotSecurity)
+            if (!wormholeCode.isNullOrBlank()) put("wormholeCode", wormholeCode)
+            if (!wormholeServer.isNullOrBlank()) put("wormholeServer", wormholeServer)
         }
         return obj.toString()
     }
 
     companion object {
+        private val WORMHOLE_URL_RE = Regex("""^(https?://[^/?#]+)/(\d{6})/?$""", RegexOption.IGNORE_CASE)
+
         fun parse(raw: String): SharePayload? {
             val trimmed = raw.trim()
             if (trimmed.isEmpty()) return null
@@ -192,7 +199,9 @@ data class SharePayload(
                     val mode = ShareMode.entries.firstOrNull { it.name == modeName } ?: ShareMode.WIFI_LAN
                     val url = obj.optString("url").trimEnd('/')
                     val ssid = obj.optString("ssid").takeIf { it.isNotBlank() }
-                    if (url.isBlank() && ssid == null) return null
+                    val whCode = obj.optString("wormholeCode").takeIf { it.isNotBlank() }
+                    val whServer = obj.optString("wormholeServer").takeIf { it.isNotBlank() }
+                    if (url.isBlank() && ssid == null && whCode == null) return null
                     SharePayload(
                         url = url,
                         deviceName = obj.optString("name", "Sensei Device"),
@@ -202,14 +211,33 @@ data class SharePayload(
                         totalBytes = obj.optLong("bytes", 0L),
                         hotspotSsid = ssid,
                         hotspotPassword = obj.optString("pass").takeIf { it.isNotBlank() },
-                        hotspotSecurity = obj.optString("sec").takeIf { it.isNotBlank() }
+                        hotspotSecurity = obj.optString("sec").takeIf { it.isNotBlank() },
+                        wormholeCode = whCode,
+                        wormholeServer = whServer
                     )
                 } catch (_: Exception) {
                     null
                 }
             }
 
-            // Case 2: Direct HTTP URL (e.g., copied browser link or IP:port)
+            // Case 2: Wormhole remote share link (https://<worker>.workers.dev/482910)
+            val whMatch = WORMHOLE_URL_RE.find(trimmed)
+            if (whMatch != null) {
+                val server = whMatch.groupValues[1].trimEnd('/')
+                val code = whMatch.groupValues[2]
+                return SharePayload(
+                    url = "$server/$code",
+                    deviceName = "Wormhole Peer",
+                    mode = ShareMode.WORMHOLE,
+                    sessionToken = "",
+                    fileCount = 0,
+                    totalBytes = 0L,
+                    wormholeCode = code,
+                    wormholeServer = server
+                )
+            }
+
+            // Case 3: Direct HTTP URL (e.g., copied browser link or IP:port)
             if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
                 return SharePayload(
                     url = trimmed.trimEnd('/'),
@@ -221,7 +249,7 @@ data class SharePayload(
                 )
             }
 
-            // Case 3: Shorthand IPv4:port typed manually
+            // Case 4: Shorthand IPv4:port typed manually
             val ipPortRegex = Regex("""^(\d{1,3}\.){3}\d{1,3}(:\d{2,5})?$""")
             if (ipPortRegex.matches(trimmed)) {
                 val withPort = if (":" in trimmed) trimmed else "$trimmed:47561"
@@ -351,5 +379,6 @@ data class AppSettings(
     val autoAcceptSameWifi: Boolean = false,
     val autoFallbackHotspot: Boolean = true,
     val hapticFeedback: Boolean = true,
-    val replaySplashOnLaunch: Boolean = true
+    val replaySplashOnLaunch: Boolean = true,
+    val wormholeServerUrl: String = ""
 )

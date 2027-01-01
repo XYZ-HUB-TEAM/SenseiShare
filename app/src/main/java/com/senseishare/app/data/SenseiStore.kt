@@ -15,12 +15,15 @@ class SenseiStore(context: Context) {
 
     fun loadSettings(): AppSettings {
         val defaultName = buildDefaultDeviceName()
+        val storedUrl = prefs.getString(KEY_WORMHOLE_URL, null)?.trim().orEmpty()
+        val fallbackUrl = com.senseishare.app.BuildConfig.WORMHOLE_SERVER_URL.trim()
         return AppSettings(
             deviceName = prefs.getString(KEY_DEVICE_NAME, defaultName)?.takeIf { it.isNotBlank() } ?: defaultName,
             autoAcceptSameWifi = prefs.getBoolean(KEY_AUTO_ACCEPT, false),
             autoFallbackHotspot = prefs.getBoolean(KEY_AUTO_HOTSPOT, true),
             hapticFeedback = prefs.getBoolean(KEY_HAPTICS, true),
-            replaySplashOnLaunch = prefs.getBoolean(KEY_REPLAY_SPLASH, true)
+            replaySplashOnLaunch = prefs.getBoolean(KEY_REPLAY_SPLASH, true),
+            wormholeServerUrl = storedUrl.ifEmpty { fallbackUrl }
         )
     }
 
@@ -31,6 +34,7 @@ class SenseiStore(context: Context) {
             .putBoolean(KEY_AUTO_HOTSPOT, settings.autoFallbackHotspot)
             .putBoolean(KEY_HAPTICS, settings.hapticFeedback)
             .putBoolean(KEY_REPLAY_SPLASH, settings.replaySplashOnLaunch)
+            .putString(KEY_WORMHOLE_URL, settings.wormholeServerUrl.trim().trimEnd('/'))
             .apply()
     }
 
@@ -60,6 +64,7 @@ class SenseiStore(context: Context) {
         private const val KEY_AUTO_HOTSPOT = "auto_hotspot"
         private const val KEY_HAPTICS = "haptics"
         private const val KEY_REPLAY_SPLASH = "replay_splash"
+        private const val KEY_WORMHOLE_URL = "wormhole_server_url"
         private const val KEY_HISTORY = "history_json"
 
         fun buildDefaultDeviceName(): String {

@@ -115,11 +115,17 @@ fun TransferProgressOverlay(
                         .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(50))
                         .padding(horizontal = 14.dp, vertical = 6.dp)
                 ) {
+                    val isWormhole = state.mode == com.senseishare.app.model.ShareMode.WORMHOLE
                     val label = when {
+                        state.status == TransferStatus.CONNECTING && isWormhole -> "WORMHOLE  •  ${state.peerName.uppercase()}"
                         state.status == TransferStatus.CONNECTING -> "CONNECTING TO ${state.peerName.uppercase()}"
+                        state.status == TransferStatus.COMPLETED && isWormhole -> "WORMHOLE TRANSFER COMPLETE"
                         state.status == TransferStatus.COMPLETED -> "TRANSFER COMPLETE"
+                        state.status == TransferStatus.FAILED && isWormhole -> "WORMHOLE FAILED"
                         state.status == TransferStatus.FAILED -> "CONNECTION / TRANSFER FAILED"
                         state.status == TransferStatus.CANCELLED -> "TRANSFER CANCELLED"
+                        state.direction == TransferDirection.SENT && isWormhole -> "WORMHOLE  •  SENDING P2P"
+                        isWormhole -> "WORMHOLE  •  RECEIVING P2P"
                         state.direction == TransferDirection.SENT -> "SENDING TO ${state.peerName.uppercase()}"
                         else -> "RECEIVING FROM ${state.peerName.uppercase()}"
                     }

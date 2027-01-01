@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,15 +43,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.senseishare.app.BuildConfig
 import com.senseishare.app.model.AppSettings
+import com.senseishare.app.network.WormholeHealthResult
 import com.senseishare.app.theme.SenseiColors
 import com.senseishare.app.ui.components.SenseiAppIconTile
 import com.senseishare.app.ui.components.senseiBounceClick
+import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsSheet(
     visible: Boolean,
     settings: AppSettings,
     onSave: (AppSettings) -> Unit,
+    onTestWormholeServer: suspend (String) -> WormholeHealthResult = {
+        WormholeHealthResult(false, false, "Unavailable")
+    },
     onShareSelfApp: () -> Unit = {},
     onReplaySplash: () -> Unit,
     onDismiss: () -> Unit
@@ -60,7 +66,11 @@ fun SettingsSheet(
         enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }, animationSpec = spring(dampingRatio = 0.82f)),
         exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 })
     ) {
+        val scope = rememberCoroutineScope()
         var deviceName by remember(settings.deviceName, visible) { mutableStateOf(settings.deviceName) }
+        var wormholeUrl by remember(settings.wormholeServerUrl, visible) { mutableStateOf(settings.wormholeServerUrl) }
+        var testingServer by remember(visible) { mutableStateOf(false) }
+        var testStatus by remember(visible) { mutableStateOf<Pair<Boolean, String>?>(null) }
         var autoAccept by remember(settings.autoAcceptSameWifi, visible) { mutableStateOf(settings.autoAcceptSameWifi) }
         var haptics by remember(settings.hapticFeedback, visible) { mutableStateOf(settings.hapticFeedback) }
 
@@ -86,7 +96,7 @@ fun SettingsSheet(
                         indication = null
                     ) {}
                     .padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SenseiAppIconTile(size = 54.dp)
@@ -100,7 +110,7 @@ fun SettingsSheet(
                             letterSpacing = 2.sp
                         )
                         Text(
-                            text = "v${BuildConfig.VERSION_NAME}  •  Hybrid Nearby Engine",
+                            text = "v${BuildConfig.VERSION_NAME}  •  Nearby + Wormhole P2P",
                             color = SenseiColors.Pewter,
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace
@@ -120,7 +130,7 @@ fun SettingsSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .height(46.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(SenseiColors.Graphite)
                             .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(14.dp))
@@ -134,6 +144,103 @@ fun SettingsSheet(
                             textStyle = TextStyle(color = SenseiColors.Titanium, fontSize = 14.sp),
                             cursorBrush = SolidColor(SenseiColors.Titanium),
                             modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                Column {
+                    Text(
+                        text = "WORMHOLE SIGNALING SERVER (REMOTE P2P)",
+                        color = SenseiColors.Pewter,
+                        fontSize = 9.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 1.4.sp
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(SenseiColors.Graphite)
+                                .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(14.dp))
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (wormholeUrl.isEmpty()) {
+                                Text(
+                                    text = "https://your-wormhole.workers.dev",
+                                    color = SenseiColors.Smoke,
+                                    fontSize = 11.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1
+                                )
+                            }
+                            BasicTextField(
+                                value = wormholeUrl,
+                                onValueChange = {
+                                    wormholeUrl = it
+                                    testStatus = null
+                                },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = SenseiColors.Titanium,
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace
+                                ),
+                                cursorBrush = SolidColor(SenseiColors.Titanium),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF1E1E26))
+                                .border(1.dp, SenseiColors.HairlineBright, RoundedCornerShape(14.dp))
+                                .senseiBounceClick {
+                                    if (!testingServer && wormholeUrl.isNotBlank()) {
+                                        testingServer = true
+                                        testStatus = null
+                                        scope.launch {
+                                            val res = onTestWormholeServer(wormholeUrl.trim())
+                                            testingServer = false
+                                            testStatus = res.ok to res.message
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 13.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (testingServer) "•••" else "TEST",
+                                color = SenseiColors.Titanium,
+                                fontSize = 10.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    if (testStatus != null) {
+                        Spacer(modifier = Modifier.height(5.dp))
+                        val (ok, msg) = testStatus!!
+                        Text(
+                            text = msg,
+                            color = if (ok) SenseiColors.StatusReady else SenseiColors.StatusError,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Deploy remote-worker/ to Cloudflare Workers free tier (zero files stored)",
+                            color = SenseiColors.Smoke,
+                            fontSize = 10.5.sp
                         )
                     }
                 }
@@ -158,7 +265,7 @@ fun SettingsSheet(
                         .clip(RoundedCornerShape(14.dp))
                         .background(SenseiColors.Graphite)
                         .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Column {
                         Text(
@@ -180,7 +287,7 @@ fun SettingsSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(46.dp)
+                        .height(44.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xFF1A1A22))
                         .border(1.dp, SenseiColors.HairlineBright, RoundedCornerShape(14.dp))
@@ -207,7 +314,7 @@ fun SettingsSheet(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(50.dp)
+                            .height(48.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(SenseiColors.Charcoal)
                             .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(16.dp))
@@ -229,7 +336,7 @@ fun SettingsSheet(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(50.dp)
+                            .height(48.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(SenseiColors.Titanium)
                             .senseiBounceClick {
@@ -237,7 +344,8 @@ fun SettingsSheet(
                                     settings.copy(
                                         deviceName = deviceName.trim().ifEmpty { settings.deviceName },
                                         autoAcceptSameWifi = autoAccept,
-                                        hapticFeedback = haptics
+                                        hapticFeedback = haptics,
+                                        wormholeServerUrl = wormholeUrl.trim().trimEnd('/')
                                     )
                                 )
                                 onDismiss()

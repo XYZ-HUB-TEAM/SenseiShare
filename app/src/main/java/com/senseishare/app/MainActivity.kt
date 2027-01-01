@@ -66,6 +66,7 @@ import com.senseishare.app.model.ShareMode
 import com.senseishare.app.model.SharedFileItem
 import com.senseishare.app.model.TransferHistoryRecord
 import com.senseishare.app.network.HybridShareManager
+import com.senseishare.app.network.WormholeShareManager
 import com.senseishare.app.theme.SenseiColors
 import com.senseishare.app.theme.SenseiShareTheme
 import com.senseishare.app.ui.components.AppPickerSheet
@@ -151,6 +152,7 @@ private fun SenseiShareRoot(
     var selectedTab by remember { mutableStateOf(AppTab.HOME) }
     var showSettings by remember { mutableStateOf(false) }
     var showAppPicker by remember { mutableStateOf(false) }
+    var wormholeSelected by remember { mutableStateOf(false) }
     var scannerResetKey by remember { mutableIntStateOf(0) }
 
     var settings by remember { mutableStateOf(store.loadSettings()) }
@@ -164,11 +166,26 @@ private fun SenseiShareRoot(
         )
     }
 
+    val deviceId = remember { store.getOrCreateDeviceId() }
+
     val engine = remember {
         HybridShareManager(
             context = context,
             scope = scope,
-            deviceId = store.getOrCreateDeviceId(),
+            deviceId = deviceId,
+            settingsProvider = { settings },
+            onHistoryAdded = { record ->
+                history.add(0, record)
+                store.saveHistory(history.toList())
+            }
+        )
+    }
+
+    val wormhole = remember {
+        WormholeShareManager(
+            context = context,
+            scope = scope,
+            deviceId = deviceId,
             settingsProvider = { settings },
             onHistoryAdded = { record ->
                 history.add(0, record)
@@ -180,6 +197,7 @@ private fun SenseiShareRoot(
     DisposableEffect(Unit) {
         onDispose {
             engine.release()
+            wormhole.release()
         }
     }
 
@@ -341,14 +359,25 @@ private fun SenseiShareRoot(
     val hotspotMsg by engine.hotspotStatusMessage.collectAsState()
     val hotspotStarting by engine.hotspotStarting.collectAsState()
     val hotspotError by engine.hotspotError.collectAsState()
-    val activeTransfer by engine.activeTransfer.collectAsState()
-    val incomingReq by engine.incomingRequest.collectAsState()
-    val statusBanner by engine.statusBanner.collectAsState()
+    val localTransfer by engine.activeTransfer.collectAsState()
+    val localIncomingReq by engine.incomingRequest.collectAsState()
+    val localStatusBanner by engine.statusBanner.collectAsState()
+
+    val wormholeState by wormhole.sessionState.collectAsState()
+    val wormholeTransfer by wormhole.activeTransfer.collectAsState()
+    val wormholeIncomingReq by wormhole.incomingRequest.collectAsState()
+    val wormholeBanner by wormhole.statusBanner.collectAsState()
+
+    val activeTransfer = wormholeTransfer ?: localTransfer
+    val incomingReq = wormholeIncomingReq ?: localIncomingReq
+    val statusBanner = wormholeBanner ?: localStatusBanner
+    val displayMode = if (wormholeSelected) ShareMode.WORMHOLE else activeMode
 
     LaunchedEffect(statusBanner) {
         if (!statusBanner.isNullOrBlank()) {
             delay(3600)
             engine.clearStatusBanner()
+            wormhole.clearStatusBanner()
         }
     }
 
@@ -387,7 +416,7 @@ private fun SenseiShareRoot(
                 when (tab) {
                     AppTab.HOME -> HomeScreen(
                         deviceName = settings.deviceName,
-                        activeMode = activeMode,
+                        activeMode = displayMode,
                         wifiConnected = wifiConnected,
                         hotspotActive = hotspotCreds != null || externalHotspot,
                         hotspotMessage = hotspotMsg,
@@ -408,14 +437,24 @@ private fun SenseiShareRoot(
                         onSelectQuickMode = { mode ->
                             when (mode) {
                                 ShareMode.HOTSPOT -> {
+                                    wormholeSelected = false
+                                    wormhole.closeSession(clearOverlay = false)
                                     startHotspotWithPerms()
                                 }
+                                ShareMode.WORMHOLE -> {
+                                    wormholeSelected = true
+                                    engine.stopHotspot()
+                                    selectedTab = AppTab.SEND
+                                }
                                 ShareMode.BROWSER -> {
+                                    wormholeSelected = false
                                     engine.stopHotspot()
                                     engine.startDiscoveryAndServer(queuedFiles.toList())
                                     selectedTab = AppTab.SEND
                                 }
                                 ShareMode.WIFI_LAN -> {
+                                    wormholeSelected = false
+                                    wormhole.closeSession(clearOverlay = false)
                                     engine.stopHotspot()
                                     engine.startDiscoveryAndServer(queuedFiles.toList())
                                 }
@@ -441,11 +480,13 @@ private fun SenseiShareRoot(
                         files = queuedFiles,
                         peers = peers,
                         sharePayload = sharePayload,
-                        activeMode = activeMode,
+                        activeMode = displayMode,
                         hotspotCreds = hotspotCreds,
                         hotspotMessage = hotspotMsg,
                         hotspotStarting = hotspotStarting,
                         hotspotError = hotspotError,
+                        wormholeServerUrl = settings.wormholeServerUrl,
+                        wormholeState = wormholeState,
                         onPickFiles = { docPickerLauncher.launch(arrayOf("*/*")) },
                         onPickMedia = {
                             mediaPickerLauncher.launch(
@@ -460,15 +501,36 @@ private fun SenseiShareRoot(
                         onClearQueue = {
                             queuedFiles.clear()
                             engine.updateSharedQueue(emptyList())
+                            wormhole.closeSession(clearOverlay = false)
                         },
                         onSelectMode = { mode ->
-                            if (mode == ShareMode.HOTSPOT) {
-                                startHotspotWithPerms()
-                            } else {
-                                engine.stopHotspot()
-                                engine.startDiscoveryAndServer(queuedFiles.toList())
+                            when (mode) {
+                                ShareMode.HOTSPOT -> {
+                                    wormholeSelected = false
+                                    wormhole.closeSession(clearOverlay = false)
+                                    startHotspotWithPerms()
+                                }
+                                ShareMode.WORMHOLE -> {
+                                    wormholeSelected = true
+                                    engine.stopHotspot()
+                                }
+                                else -> {
+                                    wormholeSelected = false
+                                    wormhole.closeSession(clearOverlay = false)
+                                    engine.stopHotspot()
+                                    engine.startDiscoveryAndServer(queuedFiles.toList())
+                                }
                             }
                         },
+                        onSaveWormholeServer = { url ->
+                            val updated = settings.copy(wormholeServerUrl = url)
+                            settings = updated
+                            store.saveSettings(updated)
+                            wormhole.clearSessionError()
+                        },
+                        onTestWormholeServer = { url -> wormhole.testServer(url) },
+                        onStartWormhole = { wormhole.startSending(queuedFiles.toList()) },
+                        onCloseWormhole = { wormhole.closeSession(clearOverlay = true) },
                         onOpenWifiSettings = openWifiSettings,
                         onSendToPeer = { peer ->
                             engine.sendFilesToPeer(peer, queuedFiles.toList())
@@ -487,14 +549,30 @@ private fun SenseiShareRoot(
                         isSubnetProbing = isSubnetProbing,
                         scanPaused = activeTransfer != null,
                         scannerResetKey = scannerResetKey,
+                        wormholeServerUrl = settings.wormholeServerUrl,
                         onRequestCameraPermission = {
                             cameraPermLauncher.launch(Manifest.permission.CAMERA)
                         },
                         onPayloadScanned = { payload ->
-                            engine.connectAndReceiveFromPayload(payload)
+                            if (payload.mode == ShareMode.WORMHOLE &&
+                                !payload.wormholeCode.isNullOrBlank() &&
+                                !payload.wormholeServer.isNullOrBlank()
+                            ) {
+                                wormhole.joinAndReceive(
+                                    com.senseishare.app.network.WormholeTarget(
+                                        serverUrl = payload.wormholeServer,
+                                        code = payload.wormholeCode
+                                    )
+                                )
+                            } else {
+                                engine.connectAndReceiveFromPayload(payload)
+                            }
                         },
                         onWifiQrScanned = { creds ->
                             engine.connectFromWifiQr(creds)
+                        },
+                        onWormholeJoin = { target ->
+                            wormhole.joinAndReceive(target)
                         },
                         onPeerTap = { peer ->
                             if (queuedFiles.isEmpty()) {
@@ -614,18 +692,38 @@ private fun SenseiShareRoot(
         if (!showSplash) {
             IncomingRequestSheet(
                 request = incomingReq,
-                onAccept = { engine.respondToIncomingRequest(true) },
-                onDecline = { engine.respondToIncomingRequest(false) }
+                onAccept = {
+                    if (wormholeIncomingReq != null) {
+                        wormhole.respondToIncomingRequest(true)
+                    } else {
+                        engine.respondToIncomingRequest(true)
+                    }
+                },
+                onDecline = {
+                    if (wormholeIncomingReq != null) {
+                        wormhole.respondToIncomingRequest(false)
+                    } else {
+                        engine.respondToIncomingRequest(false)
+                    }
+                }
             )
 
             TransferProgressOverlay(
                 progress = activeTransfer,
                 onCancel = {
-                    engine.cancelActiveTransfer()
+                    if (wormholeTransfer != null) {
+                        wormhole.cancelActiveTransfer()
+                    } else {
+                        engine.cancelActiveTransfer()
+                    }
                     scannerResetKey++
                 },
                 onDismiss = {
-                    engine.dismissTransferOverlay()
+                    if (wormholeTransfer != null) {
+                        wormhole.dismissTransferOverlay()
+                    } else {
+                        engine.dismissTransferOverlay()
+                    }
                     scannerResetKey++
                 },
                 onOpenWifiSettings = openWifiSettings
@@ -637,7 +735,9 @@ private fun SenseiShareRoot(
                 onSave = { updated: AppSettings ->
                     settings = updated
                     store.saveSettings(updated)
+                    wormhole.clearSessionError()
                 },
+                onTestWormholeServer = { url -> wormhole.testServer(url) },
                 onShareSelfApp = {
                     val selfApk = AppExtractor.getSelfApkItem(context)
                     if (selfApk != null) {
