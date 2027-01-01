@@ -61,6 +61,9 @@ fun SettingsSheet(
         WormholeHealthResult(false, false, "Unavailable")
     },
     onShareSelfApp: () -> Unit = {},
+    backgroundAllowed: Boolean = false,
+    onRequestBackgroundPermission: () -> Unit = {},
+    onOpenBatterySettings: () -> Unit = {},
     onOpenLegal: (LegalTab) -> Unit = {},
     onReplaySplash: () -> Unit,
     onDismiss: () -> Unit
@@ -286,6 +289,74 @@ fun SettingsSheet(
                             fontSize = 13.sp,
                             fontFamily = FontFamily.Monospace
                         )
+                    }
+                }
+
+                // Background Execution Permission (Battery Unrestricted)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SenseiColors.Graphite)
+                        .border(
+                            0.9.dp,
+                            if (backgroundAllowed) SenseiColors.StatusReady.copy(alpha = 0.45f) else Color(0x55F59E0B),
+                            RoundedCornerShape(14.dp)
+                        )
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "RUN IN BACKGROUND",
+                                color = SenseiColors.Pewter,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                                letterSpacing = 1.4.sp
+                            )
+                            Text(
+                                text = if (backgroundAllowed) "ALLOWED" else "NOT ALLOWED",
+                                color = if (backgroundAllowed) SenseiColors.StatusReady else Color(0xFFFBBF24),
+                                fontSize = 9.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = "Allows Sensei Share to stay alive without battery restrictions so Wormhole & big transfers don't cancel when you switch apps.",
+                            color = SenseiColors.Silver.copy(alpha = 0.85f),
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(if (backgroundAllowed) Color(0xFF1F1F28) else SenseiColors.Titanium)
+                                .border(
+                                    0.75.dp,
+                                    if (backgroundAllowed) SenseiColors.HairlineBright else Color.Transparent,
+                                    RoundedCornerShape(11.dp)
+                                )
+                                .senseiBounceClick {
+                                    if (backgroundAllowed) onOpenBatterySettings() else onRequestBackgroundPermission()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (backgroundAllowed) "BATTERY SETTINGS" else "ALLOW BACKGROUND PERMISSION",
+                                color = if (backgroundAllowed) SenseiColors.Titanium else SenseiColors.Obsidian,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp
+                            )
+                        }
                     }
                 }
 

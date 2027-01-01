@@ -85,6 +85,7 @@ import com.senseishare.app.model.ShareMode
 import com.senseishare.app.model.SharedFileItem
 import com.senseishare.app.model.TransferHistoryRecord
 import com.senseishare.app.model.TransferStatus
+import com.senseishare.app.network.BackgroundPermissionHelper
 import com.senseishare.app.network.HybridShareManager
 import com.senseishare.app.network.WormholeSessionState
 import com.senseishare.app.network.WormholeShareManager
@@ -191,6 +192,9 @@ private fun SenseiShareRoot(
                 PackageManager.PERMISSION_GRANTED
         )
     }
+    var backgroundAllowed by remember {
+        mutableStateOf(BackgroundPermissionHelper.isIgnoringBatteryOptimizations(context))
+    }
 
     val deviceId = remember { store.getOrCreateDeviceId() }
 
@@ -229,9 +233,12 @@ private fun SenseiShareRoot(
 
     DisposableEffect(lifecycleOwner, showSplash) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && !showSplash) {
-                engine.refreshNetworkState()
-                engine.triggerDiscoveryBurst(queuedFiles.toList())
+            if (event == Lifecycle.Event.ON_RESUME) {
+                backgroundAllowed = BackgroundPermissionHelper.isIgnoringBatteryOptimizations(context)
+                if (!showSplash) {
+                    engine.refreshNetworkState()
+                    engine.triggerDiscoveryBurst(queuedFiles.toList())
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -402,11 +409,37 @@ private fun SenseiShareRoot(
         wormholeTransfer?.status == TransferStatus.CONNECTING ||
         wormholeTransfer?.status == TransferStatus.ACTIVE
 
+    val requestBackgroundPermission: () -> Unit = {
+        val granted = BackgroundPermissionHelper.isIgnoringBatteryOptimizations(context)
+        backgroundAllowed = granted
+        if (!granted) {
+            Toast.makeText(
+                context,
+                "Allow Sensei Share to run in background (no battery restrictions)",
+                Toast.LENGTH_LONG
+            ).show()
+            BackgroundPermissionHelper.requestIgnoreBatteryOptimizations(context)
+        } else {
+            Toast.makeText(context, "Background permission is already enabled", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     val runWormholeInBackground: () -> Unit = {
         wormhole.keepAliveInBackground()
+        val granted = BackgroundPermissionHelper.isIgnoringBatteryOptimizations(context)
+        backgroundAllowed = granted
         showWormholeBackDialog = false
-        Toast.makeText(context, "Wormhole running in background", Toast.LENGTH_SHORT).show()
-        (context as? Activity)?.moveTaskToBack(true)
+        if (!granted) {
+            Toast.makeText(
+                context,
+                "Tap Allow so Sensei Share can keep running in the background",
+                Toast.LENGTH_LONG
+            ).show()
+            BackgroundPermissionHelper.requestIgnoreBatteryOptimizations(context)
+        } else {
+            Toast.makeText(context, "Wormhole running in background", Toast.LENGTH_SHORT).show()
+            (context as? Activity)?.moveTaskToBack(true)
+        }
     }
 
     val openTransferRecord: (TransferHistoryRecord) -> Unit = { rec ->
@@ -597,6 +630,7 @@ private fun SenseiShareRoot(
                         onTestWormholeServer = { url -> wormhole.testServer(url) },
                         onStartWormhole = { wormhole.startSending(queuedFiles.toList()) },
                         onCloseWormhole = { wormhole.closeSession(clearOverlay = true) },
+                        backgroundAllowed = backgroundAllowed,
                         onRunWormholeBackground = runWormholeInBackground,
                         onOpenWifiSettings = openWifiSettings,
                         onSendToPeer = { peer ->
@@ -783,6 +817,7 @@ private fun SenseiShareRoot(
                     selectedTab = AppTab.HISTORY
                     scannerResetKey++
                 },
+                backgroundAllowed = backgroundAllowed,
                 onRunInBackground = if (wormholeTransfer != null) runWormholeInBackground else null
             )
 
@@ -826,6 +861,9 @@ private fun SenseiShareRoot(
                         Toast.makeText(context, "Could not locate app APK", Toast.LENGTH_SHORT).show()
                     }
                 },
+                backgroundAllowed = backgroundAllowed,
+                onRequestBackgroundPermission = requestBackgroundPermission,
+                onOpenBatterySettings = { BackgroundPermissionHelper.openBatterySettings(context) },
                 onOpenLegal = { tab -> legalTabToShow = tab },
                 onReplaySplash = {
                     splashExitProgress = 0f
@@ -913,7 +951,11 @@ private fun SenseiShareRoot(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Going back or closing Sensei Share will cancel your live Wormhole connection. Tap Run in Background to leave safely.",
+                            text = if (backgroundAllowed) {
+                                "Going back or closing Sensei Share will cancel your live Wormhole connection. Tap Run in Background to keep it alive while you leave."
+                            } else {
+                                "Going back or closing Sensei Share will cancel your live Wormhole connection. Grant Background Permission so Android keeps it running."
+                            },
                             color = SenseiColors.Silver.copy(alpha = 0.85f),
                             fontSize = 12.5.sp,
                             lineHeight = 18.sp,
@@ -938,12 +980,12 @@ private fun SenseiShareRoot(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "RUN IN BACKGROUND",
+                                    text = if (backgroundAllowed) "RUN IN BACKGROUND" else "ALLOW BACKGROUND PERMISSION",
                                     color = SenseiColors.Obsidian,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.5.sp,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.1.sp
+                                    letterSpacing = 1.sp
                                 )
                             }
                         }

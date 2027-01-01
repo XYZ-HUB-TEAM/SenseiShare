@@ -119,6 +119,7 @@ fun SendScreen(
     },
     onStartWormhole: () -> Unit = {},
     onCloseWormhole: () -> Unit = {},
+    backgroundAllowed: Boolean = false,
     onRunWormholeBackground: () -> Unit = {},
     onOpenWifiSettings: () -> Unit = {},
     onSendToPeer: (NearbyPeer) -> Unit,
@@ -709,7 +710,11 @@ fun SendScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Do not press Back or close Sensei Share — leaving cancels this Wormhole. Tap Run in Background to leave safely while waiting.",
+                                text = if (backgroundAllowed) {
+                                    "Background permission is ON. Do not close the app — tap Run in Background to keep this Wormhole alive while you leave."
+                                } else {
+                                    "Do not press Back or close Sensei Share — leaving cancels this Wormhole. Allow Background Permission so Android won't kill it."
+                                },
                                 color = Color(0xFFFDE68A),
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp
@@ -734,12 +739,12 @@ fun SendScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "RUN IN BACKGROUND",
+                                    text = if (backgroundAllowed) "RUN IN BACKGROUND" else "ALLOW BACKGROUND PERMISSION",
                                     color = SenseiColors.Obsidian,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.5.sp,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.2.sp
+                                    letterSpacing = 1.sp
                                 )
                             }
                         }

@@ -86,6 +86,7 @@ fun TransferProgressOverlay(
     onOpenWifiSettings: () -> Unit = {},
     onOpenFile: (TransferHistoryRecord) -> Unit = {},
     onViewHistory: () -> Unit = {},
+    backgroundAllowed: Boolean = false,
     onRunInBackground: (() -> Unit)? = null
 ) {
     val haptics = LocalHapticFeedback.current
@@ -445,7 +446,11 @@ fun TransferProgressOverlay(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Do not press Back or close Sensei Share — leaving cancels this Wormhole. Tap Run in Background to keep it alive safely.",
+                            text = if (backgroundAllowed) {
+                                "Background permission is ON. Do not close the app — tap Run in Background to keep this Wormhole transfer alive."
+                            } else {
+                                "Do not press Back or close Sensei Share — leaving cancels this Wormhole. Allow Background Permission so Android keeps it running."
+                            },
                             color = Color(0xFFFDE68A),
                             fontSize = 11.sp,
                             lineHeight = 15.sp
@@ -455,7 +460,7 @@ fun TransferProgressOverlay(
 
                 Spacer(modifier = Modifier.height(18.dp))
 
-                // Run in Background button during active/connecting Wormhole
+                // Allow Background Permission / Run in Background button during active/connecting Wormhole
                 if (!isDone && isWormhole && onRunInBackground != null) {
                     Box(
                         modifier = Modifier
@@ -475,11 +480,11 @@ fun TransferProgressOverlay(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "RUN IN BACKGROUND",
+                                text = if (backgroundAllowed) "RUN IN BACKGROUND" else "ALLOW BACKGROUND PERMISSION",
                                 color = SenseiColors.Obsidian,
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.2.sp
+                                letterSpacing = 1.sp
                             )
                         }
                     }

@@ -264,10 +264,9 @@ class TransferForegroundService : Service() {
         fun stop(context: Context) {
             lastUpdateMs = 0L
             try {
-                val intent = Intent(context.applicationContext, TransferForegroundService::class.java).apply {
-                    action = ACTION_STOP
-                }
-                context.applicationContext.startService(intent)
+                context.applicationContext.stopService(
+                    Intent(context.applicationContext, TransferForegroundService::class.java)
+                )
             } catch (_: Exception) {
             }
         }
