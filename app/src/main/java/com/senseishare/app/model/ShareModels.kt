@@ -284,7 +284,8 @@ data class TransferProgress(
     val errorMessage: String? = null,
     val verified: Boolean = false,
     val statusNote: String? = null,
-    val showWifiSettingsAction: Boolean = false
+    val showWifiSettingsAction: Boolean = false,
+    val completedFiles: List<TransferHistoryRecord> = emptyList()
 ) {
     val fraction: Float
         get() = if (totalBytes <= 0L) {

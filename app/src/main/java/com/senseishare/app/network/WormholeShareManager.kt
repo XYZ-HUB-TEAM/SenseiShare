@@ -625,6 +625,7 @@ class WormholeShareManager(
         val tracker = EmaSpeedTracker()
         tracker.reset(0L)
         val speedHistory = ArrayDeque<Float>()
+        val sentRecords = mutableListOf<TransferHistoryRecord>()
         val chunkBuf = ByteArray(WormholeProtocol.CHUNK_SIZE_BYTES)
         var totalSent = 0L
         var lastUiMs = 0L
@@ -704,18 +705,18 @@ class WormholeShareManager(
                 }
 
                 sendControl(dc, WormholeProtocol.encodeFileEnd(idx, fileSent, WormholeProtocol.unsignedCrc32(crc)))
-                onHistoryAdded(
-                    TransferHistoryRecord(
-                        fileName = item.name,
-                        sizeBytes = fileSent,
-                        mimeType = item.mimeType,
-                        peerName = peerLabel,
-                        direction = TransferDirection.SENT,
-                        mode = ShareMode.WORMHOLE,
-                        status = TransferStatus.COMPLETED,
-                        localUriString = item.uriString
-                    )
+                val record = TransferHistoryRecord(
+                    fileName = item.name,
+                    sizeBytes = fileSent,
+                    mimeType = item.mimeType,
+                    peerName = peerLabel,
+                    direction = TransferDirection.SENT,
+                    mode = ShareMode.WORMHOLE,
+                    status = TransferStatus.COMPLETED,
+                    localUriString = item.uriString
                 )
+                sentRecords.add(record)
+                onHistoryAdded(record)
             }
 
             sendControl(dc, WormholeProtocol.encodeDone())
@@ -737,7 +738,8 @@ class WormholeShareManager(
                 speedHistoryMbps = speedHistory.toList(),
                 status = TransferStatus.COMPLETED,
                 verified = true,
-                statusNote = "Direct encrypted P2P • Zero cloud storage"
+                statusNote = "Direct encrypted P2P • Zero cloud storage",
+                completedFiles = sentRecords.toList()
             )
             delay(400L)
             closeSession(clearOverlay = false, cancelJob = false)
@@ -934,6 +936,7 @@ class WormholeShareManager(
         var lastUiMs = 0L
         val tracker = EmaSpeedTracker()
         val speedHistory = ArrayDeque<Float>()
+        val receivedRecords = mutableListOf<TransferHistoryRecord>()
 
         fun closeCurrentFile(success: Boolean) {
             try { activeOut?.flush() } catch (_: Exception) {}
@@ -942,18 +945,18 @@ class WormholeShareManager(
             try { activeHandle?.onFinalize(success) } catch (_: Exception) {}
             if (success && activeHandle != null) {
                 val savedUri = activeHandle?.uri?.toString()
-                onHistoryAdded(
-                    TransferHistoryRecord(
-                        fileName = activeHandle?.displayName ?: activeFileName,
-                        sizeBytes = activeFileBytes,
-                        mimeType = activeFileMime,
-                        peerName = senderName,
-                        direction = TransferDirection.RECEIVED,
-                        mode = ShareMode.WORMHOLE,
-                        status = TransferStatus.COMPLETED,
-                        localUriString = savedUri
-                    )
+                val record = TransferHistoryRecord(
+                    fileName = activeHandle?.displayName ?: activeFileName,
+                    sizeBytes = activeFileBytes,
+                    mimeType = activeFileMime,
+                    peerName = senderName,
+                    direction = TransferDirection.RECEIVED,
+                    mode = ShareMode.WORMHOLE,
+                    status = TransferStatus.COMPLETED,
+                    localUriString = savedUri
                 )
+                receivedRecords.add(record)
+                onHistoryAdded(record)
             }
             activeHandle = null
         }
@@ -1054,7 +1057,8 @@ class WormholeShareManager(
                                     speedHistoryMbps = speedHistory.toList(),
                                     status = TransferStatus.COMPLETED,
                                     verified = allVerified,
-                                    statusNote = if (allVerified) "Saved to Downloads/SenseiShare • CRC32 OK" else "Saved with checksum warning"
+                                    statusNote = if (allVerified) "Saved to Downloads/SenseiShare • CRC32 OK" else "Saved with checksum warning",
+                                    completedFiles = receivedRecords.toList()
                                 )
                                 closeSession(clearOverlay = false, cancelJob = false)
                                 return
@@ -1133,7 +1137,30 @@ class WormholeShareManager(
         closeSession(clearOverlay = false)
     }
 
+    fun keepAliveInBackground() {
+        val transfer = _activeTransfer.value
+        val waiting = _sessionState.value as? WormholeSessionState.Waiting
+        TransferForegroundService.onCancelAction = {
+            if (_activeTransfer.value != null) cancelActiveTransfer() else closeSession(clearOverlay = false)
+        }
+        when {
+            transfer != null && (transfer.status == TransferStatus.ACTIVE || transfer.status == TransferStatus.CONNECTING) -> {
+                TransferForegroundService.startOrUpdate(context, transfer, force = true)
+            }
+            waiting != null -> {
+                TransferForegroundService.startWormholeWaiting(
+                    context = context,
+                    code = waiting.code,
+                    peerStatus = waiting.peerState
+                )
+            }
+        }
+    }
+
     fun closeSession(clearOverlay: Boolean = true, cancelJob: Boolean = true) {
+        val hadActiveTransfer = _activeTransfer.value?.let {
+            it.status == TransferStatus.ACTIVE || it.status == TransferStatus.CONNECTING
+        } ?: false
         cancelled.set(true)
         pollJob?.cancel()
         pollJob = null
@@ -1165,6 +1192,9 @@ class WormholeShareManager(
         _incomingRequest.value = null
         if (_sessionState.value !is WormholeSessionState.Error) {
             _sessionState.value = WormholeSessionState.Idle
+        }
+        if (!hadActiveTransfer) {
+            TransferForegroundService.stop(context)
         }
         if (clearOverlay) {
             _activeTransfer.value = null

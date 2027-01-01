@@ -242,6 +242,25 @@ class TransferForegroundService : Service() {
             }
         }
 
+        fun startWormholeWaiting(context: Context, code: String, peerStatus: String = "Waiting for receiver…") {
+            lastUpdateMs = System.currentTimeMillis()
+            val formatted = code.chunked(3).joinToString(" ")
+            val intent = Intent(context.applicationContext, TransferForegroundService::class.java).apply {
+                action = ACTION_UPDATE
+                putExtra(EXTRA_TITLE, "Wormhole $formatted active")
+                putExtra(EXTRA_TEXT, "$peerStatus • Tap to return")
+                putExtra(EXTRA_PERCENT, -1)
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.applicationContext.startForegroundService(intent)
+                } else {
+                    context.applicationContext.startService(intent)
+                }
+            } catch (_: Exception) {
+            }
+        }
+
         fun stop(context: Context) {
             lastUpdateMs = 0L
             try {

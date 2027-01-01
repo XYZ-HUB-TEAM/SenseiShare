@@ -45,8 +45,10 @@ import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.Icon
@@ -117,6 +119,7 @@ fun SendScreen(
     },
     onStartWormhole: () -> Unit = {},
     onCloseWormhole: () -> Unit = {},
+    onRunWormholeBackground: () -> Unit = {},
     onOpenWifiSettings: () -> Unit = {},
     onSendToPeer: (NearbyPeer) -> Unit,
     onShowToast: (String) -> Unit
@@ -686,10 +689,65 @@ fun SendScreen(
                             )
                         }
 
+                        // Wormhole safety disclaimer
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0x1FF59E0B))
+                                .border(0.85.dp, Color(0x55F59E0B), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = Color(0xFFFBBF24),
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .padding(top = 1.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Do not press Back or close Sensei Share — leaving cancels this Wormhole. Tap Run in Background to leave safely while waiting.",
+                                color = Color(0xFFFDE68A),
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                        }
+
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(SenseiColors.Titanium)
+                                .senseiBounceClick { onRunWormholeBackground() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Layers,
+                                    contentDescription = null,
+                                    tint = SenseiColors.Obsidian,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "RUN IN BACKGROUND",
+                                    color = SenseiColors.Obsidian,
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.2.sp
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(SenseiColors.Charcoal)
                                 .border(1.dp, SenseiColors.HairlineBright, RoundedCornerShape(16.dp))

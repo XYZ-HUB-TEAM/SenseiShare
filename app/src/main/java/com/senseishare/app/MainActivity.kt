@@ -1,6 +1,7 @@
 package com.senseishare.app
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -10,6 +11,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -25,12 +27,26 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -47,9 +63,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -65,14 +84,19 @@ import com.senseishare.app.model.AppTab
 import com.senseishare.app.model.ShareMode
 import com.senseishare.app.model.SharedFileItem
 import com.senseishare.app.model.TransferHistoryRecord
+import com.senseishare.app.model.TransferStatus
 import com.senseishare.app.network.HybridShareManager
+import com.senseishare.app.network.WormholeSessionState
 import com.senseishare.app.network.WormholeShareManager
 import com.senseishare.app.theme.SenseiColors
 import com.senseishare.app.theme.SenseiShareTheme
 import com.senseishare.app.ui.components.AppPickerSheet
 import com.senseishare.app.ui.components.IncomingRequestSheet
+import com.senseishare.app.ui.components.LegalSheet
+import com.senseishare.app.ui.components.LegalTab
 import com.senseishare.app.ui.components.SenseiFloatingDock
 import com.senseishare.app.ui.components.TransferProgressOverlay
+import com.senseishare.app.ui.components.senseiBounceClick
 import com.senseishare.app.ui.screens.HistoryScreen
 import com.senseishare.app.ui.screens.HomeScreen
 import com.senseishare.app.ui.screens.ReceiveScreen
@@ -151,6 +175,8 @@ private fun SenseiShareRoot(
     var splashExitProgress by remember { mutableFloatStateOf(0f) }
     var selectedTab by remember { mutableStateOf(AppTab.HOME) }
     var showSettings by remember { mutableStateOf(false) }
+    var legalTabToShow by remember { mutableStateOf<LegalTab?>(null) }
+    var showWormholeBackDialog by remember { mutableStateOf(false) }
     var showAppPicker by remember { mutableStateOf(false) }
     var wormholeSelected by remember { mutableStateOf(false) }
     var scannerResetKey by remember { mutableIntStateOf(0) }
@@ -372,6 +398,46 @@ private fun SenseiShareRoot(
     val incomingReq = wormholeIncomingReq ?: localIncomingReq
     val statusBanner = wormholeBanner ?: localStatusBanner
     val displayMode = if (wormholeSelected) ShareMode.WORMHOLE else activeMode
+    val wormholeRunning = wormholeState is WormholeSessionState.Waiting ||
+        wormholeTransfer?.status == TransferStatus.CONNECTING ||
+        wormholeTransfer?.status == TransferStatus.ACTIVE
+
+    val runWormholeInBackground: () -> Unit = {
+        wormhole.keepAliveInBackground()
+        showWormholeBackDialog = false
+        Toast.makeText(context, "Wormhole running in background", Toast.LENGTH_SHORT).show()
+        (context as? Activity)?.moveTaskToBack(true)
+    }
+
+    val openTransferRecord: (TransferHistoryRecord) -> Unit = { rec ->
+        val uriStr = rec.localUriString
+        if (uriStr != null) {
+            try {
+                val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(Uri.parse(uriStr), rec.mimeType.ifBlank { "*/*" })
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(viewIntent)
+            } catch (_: Exception) {
+                Toast.makeText(context, "No app available to open ${rec.fileName}", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(context, "File unavailable", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    BackHandler(enabled = !showSplash && legalTabToShow != null) {
+        legalTabToShow = null
+    }
+    BackHandler(enabled = !showSplash && legalTabToShow == null && showSettings) {
+        showSettings = false
+    }
+    BackHandler(enabled = !showSplash && legalTabToShow == null && !showSettings && showWormholeBackDialog) {
+        showWormholeBackDialog = false
+    }
+    BackHandler(enabled = !showSplash && legalTabToShow == null && !showSettings && !showWormholeBackDialog && wormholeRunning) {
+        showWormholeBackDialog = true
+    }
 
     LaunchedEffect(statusBanner) {
         if (!statusBanner.isNullOrBlank()) {
@@ -531,6 +597,7 @@ private fun SenseiShareRoot(
                         onTestWormholeServer = { url -> wormhole.testServer(url) },
                         onStartWormhole = { wormhole.startSending(queuedFiles.toList()) },
                         onCloseWormhole = { wormhole.closeSession(clearOverlay = true) },
+                        onRunWormholeBackground = runWormholeInBackground,
                         onOpenWifiSettings = openWifiSettings,
                         onSendToPeer = { peer ->
                             engine.sendFilesToPeer(peer, queuedFiles.toList())
@@ -705,7 +772,18 @@ private fun SenseiShareRoot(
                     }
                     scannerResetKey++
                 },
-                onOpenWifiSettings = openWifiSettings
+                onOpenWifiSettings = openWifiSettings,
+                onOpenFile = openTransferRecord,
+                onViewHistory = {
+                    if (wormholeTransfer != null) {
+                        wormhole.dismissTransferOverlay()
+                    } else {
+                        engine.dismissTransferOverlay()
+                    }
+                    selectedTab = AppTab.HISTORY
+                    scannerResetKey++
+                },
+                onRunInBackground = if (wormholeTransfer != null) runWormholeInBackground else null
             )
 
             IncomingRequestSheet(
@@ -748,11 +826,18 @@ private fun SenseiShareRoot(
                         Toast.makeText(context, "Could not locate app APK", Toast.LENGTH_SHORT).show()
                     }
                 },
+                onOpenLegal = { tab -> legalTabToShow = tab },
                 onReplaySplash = {
                     splashExitProgress = 0f
                     showSplash = true
                 },
                 onDismiss = { showSettings = false }
+            )
+
+            LegalSheet(
+                visible = legalTabToShow != null,
+                initialTab = legalTabToShow ?: LegalTab.TERMS,
+                onDismiss = { legalTabToShow = null }
             )
 
             AppPickerSheet(
@@ -772,6 +857,148 @@ private fun SenseiShareRoot(
                 },
                 onDismiss = { showAppPicker = false }
             )
+
+            // Back-press confirmation when Wormhole is waiting or transferring
+            AnimatedVisibility(
+                visible = showWormholeBackDialog,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(140))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.74f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { showWormholeBackDialog = false }
+                        .padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(SenseiColors.Carbon)
+                            .border(1.dp, SenseiColors.HairlineBright, RoundedCornerShape(28.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {}
+                            .padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0x22F59E0B))
+                                .border(1.dp, Color(0x55F59E0B), RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = Color(0xFFFBBF24),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "Wormhole is still active",
+                            color = SenseiColors.Titanium,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Going back or closing Sensei Share will cancel your live Wormhole connection. Tap Run in Background to leave safely.",
+                            color = SenseiColors.Silver.copy(alpha = 0.85f),
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(18.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(SenseiColors.Titanium)
+                                .senseiBounceClick { runWormholeInBackground() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Layers,
+                                    contentDescription = null,
+                                    tint = SenseiColors.Obsidian,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "RUN IN BACKGROUND",
+                                    color = SenseiColors.Obsidian,
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.1.sp
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(SenseiColors.Graphite)
+                                    .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(14.dp))
+                                    .senseiBounceClick { showWormholeBackDialog = false },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "STAY",
+                                    color = SenseiColors.Silver,
+                                    fontSize = 11.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1.2f)
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0x26EF4444))
+                                    .border(1.dp, Color(0x55EF4444), RoundedCornerShape(14.dp))
+                                    .senseiBounceClick {
+                                        showWormholeBackDialog = false
+                                        if (wormholeTransfer != null) {
+                                            wormhole.cancelActiveTransfer()
+                                        } else {
+                                            wormhole.closeSession(clearOverlay = true)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "CANCEL",
+                                    color = Color(0xFFFCA5A5),
+                                    fontSize = 11.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // 3D Portal Splash Layer sits on top and blasts open to reveal the synchronized Main Page underneath

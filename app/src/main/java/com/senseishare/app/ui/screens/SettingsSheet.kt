@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -45,6 +47,7 @@ import com.senseishare.app.BuildConfig
 import com.senseishare.app.model.AppSettings
 import com.senseishare.app.network.WormholeHealthResult
 import com.senseishare.app.theme.SenseiColors
+import com.senseishare.app.ui.components.LegalTab
 import com.senseishare.app.ui.components.SenseiAppIconTile
 import com.senseishare.app.ui.components.senseiBounceClick
 import kotlinx.coroutines.launch
@@ -58,6 +61,7 @@ fun SettingsSheet(
         WormholeHealthResult(false, false, "Unavailable")
     },
     onShareSelfApp: () -> Unit = {},
+    onOpenLegal: (LegalTab) -> Unit = {},
     onReplaySplash: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -95,6 +99,7 @@ fun SettingsSheet(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) {}
+                    .verticalScroll(rememberScrollState())
                     .padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -305,6 +310,53 @@ fun SettingsSheet(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.1.sp
                     )
+                }
+
+                // Legal: Terms & Conditions and Privacy Policy
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(SenseiColors.Graphite)
+                            .border(0.85.dp, SenseiColors.Hairline, RoundedCornerShape(13.dp))
+                            .senseiBounceClick { onOpenLegal(LegalTab.TERMS) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "TERMS & CONDITIONS",
+                            color = SenseiColors.Silver,
+                            fontSize = 9.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.7.sp,
+                            maxLines = 1
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(SenseiColors.Graphite)
+                            .border(0.85.dp, SenseiColors.Hairline, RoundedCornerShape(13.dp))
+                            .senseiBounceClick { onOpenLegal(LegalTab.PRIVACY) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "PRIVACY POLICY",
+                            color = SenseiColors.Silver,
+                            fontSize = 9.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.7.sp,
+                            maxLines = 1
+                        )
+                    }
                 }
 
                 Row(

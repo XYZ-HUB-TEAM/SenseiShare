@@ -169,25 +169,25 @@ class HybridShareManager(
                 transferCancelled -> TransferStatus.CANCELLED
                 else -> TransferStatus.FAILED
             }
-            onHistoryAdded(
-                TransferHistoryRecord(
-                    fileName = fileName,
-                    sizeBytes = size,
-                    mimeType = mime,
-                    peerName = peerName,
-                    direction = direction,
-                    mode = _activeMode.value,
-                    status = status,
-                    localUriString = localUri
-                )
+            val record = TransferHistoryRecord(
+                fileName = fileName,
+                sizeBytes = size,
+                mimeType = mime,
+                peerName = peerName,
+                direction = direction,
+                mode = _activeMode.value,
+                status = status,
+                localUriString = localUri
             )
+            onHistoryAdded(record)
             _activeTransfer.update { current ->
                 current?.copy(
                     transferredBytes = if (ok) current.totalBytes.coerceAtLeast(size) else current.transferredBytes,
                     status = status,
                     verified = verified,
                     errorMessage = err,
-                    statusNote = if (ok && verified) "Integrity verified" else null
+                    statusNote = if (ok && verified) "Integrity verified" else null,
+                    completedFiles = if (ok) current.completedFiles + record else current.completedFiles
                 )
             }
         },
@@ -763,6 +763,7 @@ class HybridShareManager(
                 // Step 2: Stream each file with single-pass CRC32 calculation & EMA speed
                 var cumulativeSent = 0L
                 val buffer = ByteArray(IO_BUFFER_SIZE)
+                val sentRecords = mutableListOf<TransferHistoryRecord>()
                 speedTracker.reset(0L)
 
                 files.forEachIndexed { idx, item ->
@@ -832,22 +833,22 @@ class HybridShareManager(
                         }
                     } finally {
                         conn.disconnect()
-                        onHistoryAdded(
-                            TransferHistoryRecord(
-                                fileName = item.name,
-                                sizeBytes = if (item.sizeBytes > 0L) item.sizeBytes else fileSent,
-                                mimeType = item.mimeType,
-                                peerName = peer.name,
-                                direction = TransferDirection.SENT,
-                                mode = peer.mode,
-                                status = when {
-                                    ok -> TransferStatus.COMPLETED
-                                    transferCancelled -> TransferStatus.CANCELLED
-                                    else -> TransferStatus.FAILED
-                                },
-                                localUriString = item.uriString
-                            )
+                        val record = TransferHistoryRecord(
+                            fileName = item.name,
+                            sizeBytes = if (item.sizeBytes > 0L) item.sizeBytes else fileSent,
+                            mimeType = item.mimeType,
+                            peerName = peer.name,
+                            direction = TransferDirection.SENT,
+                            mode = peer.mode,
+                            status = when {
+                                ok -> TransferStatus.COMPLETED
+                                transferCancelled -> TransferStatus.CANCELLED
+                                else -> TransferStatus.FAILED
+                            },
+                            localUriString = item.uriString
                         )
+                        if (ok) sentRecords.add(record)
+                        onHistoryAdded(record)
                     }
                 }
 
@@ -856,7 +857,8 @@ class HybridShareManager(
                         transferredBytes = if (transferCancelled) current.transferredBytes else totalBytes,
                         status = if (transferCancelled) TransferStatus.CANCELLED else TransferStatus.COMPLETED,
                         verified = !transferCancelled && allVerified,
-                        statusNote = if (!transferCancelled && allVerified) "CRC32 verified" else null
+                        statusNote = if (!transferCancelled && allVerified) "CRC32 verified" else null,
+                        completedFiles = if (!transferCancelled) sentRecords.toList() else current.completedFiles
                     )
                 }
             } catch (e: Exception) {
@@ -1259,6 +1261,7 @@ class HybridShareManager(
                     status = TransferStatus.ACTIVE
                 )
 
+                val receivedRecords = mutableListOf<TransferHistoryRecord>()
                 remoteFiles.forEachIndexed { idx, file ->
                     if (transferCancelled) return@forEachIndexed
                     val handle = NetworkUtils.createDownloadHandle(context, file.name, file.mimeType)
@@ -1356,18 +1359,18 @@ class HybridShareManager(
                     }
 
                     handle.onFinalize(fileSucceeded)
-                    onHistoryAdded(
-                        TransferHistoryRecord(
-                            fileName = handle.displayName,
-                            sizeBytes = downloadedForFile,
-                            mimeType = file.mimeType,
-                            peerName = senderName,
-                            direction = TransferDirection.RECEIVED,
-                            mode = payload.mode,
-                            status = if (fileSucceeded) TransferStatus.COMPLETED else TransferStatus.FAILED,
-                            localUriString = if (fileSucceeded) handle.uri.toString() else null
-                        )
+                    val record = TransferHistoryRecord(
+                        fileName = handle.displayName,
+                        sizeBytes = downloadedForFile,
+                        mimeType = file.mimeType,
+                        peerName = senderName,
+                        direction = TransferDirection.RECEIVED,
+                        mode = payload.mode,
+                        status = if (fileSucceeded) TransferStatus.COMPLETED else TransferStatus.FAILED,
+                        localUriString = if (fileSucceeded) handle.uri.toString() else null
                     )
+                    if (fileSucceeded) receivedRecords.add(record)
+                    onHistoryAdded(record)
 
                     if (!fileSucceeded && !transferCancelled) {
                         throw lastErr ?: IllegalStateException("Download interrupted")
@@ -1380,7 +1383,8 @@ class HybridShareManager(
                         transferredBytes = if (transferCancelled) current.transferredBytes else totalBytes.coerceAtLeast(completedPreviousFiles),
                         status = if (transferCancelled) TransferStatus.CANCELLED else TransferStatus.COMPLETED,
                         verified = !transferCancelled && allVerified,
-                        statusNote = if (!transferCancelled && allVerified) "CRC32 verified" else null
+                        statusNote = if (!transferCancelled && allVerified) "CRC32 verified" else null,
+                        completedFiles = if (!transferCancelled) receivedRecords.toList() else current.completedFiles
                     )
                 }
             } catch (e: Exception) {

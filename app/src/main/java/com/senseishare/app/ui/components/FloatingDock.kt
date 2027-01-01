@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -39,7 +39,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.senseishare.app.model.AppTab
@@ -129,28 +132,49 @@ fun SenseiFloatingDock(
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box {
+                            Box(
+                                modifier = Modifier.widthIn(min = 30.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = tab.label,
                                     tint = tint,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                                 if (tab == AppTab.SEND && queuedCount > 0) {
+                                    val badgeText = when {
+                                        queuedCount > 99 -> "99+"
+                                        else -> queuedCount.toString()
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
-                                            .offset(x = 6.dp, y = (-3).dp)
-                                            .size(14.dp)
-                                            .clip(CircleShape)
-                                            .background(SenseiColors.Titanium),
+                                            .offset(x = 7.dp, y = (-5).dp)
+                                            .height(16.dp)
+                                            .widthIn(min = 16.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(SenseiColors.Titanium)
+                                            .border(
+                                                1.dp,
+                                                if (isSelected) Color(0xFF272730) else Color(0xFF131319),
+                                                RoundedCornerShape(50)
+                                            )
+                                            .padding(horizontal = 4.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = if (queuedCount > 9) "9+" else queuedCount.toString(),
+                                            text = badgeText,
                                             color = SenseiColors.Obsidian,
-                                            fontSize = 8.sp,
-                                            fontWeight = FontWeight.Bold
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            style = TextStyle(
+                                                lineHeight = 9.sp,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                            )
                                         )
                                     }
                                 }

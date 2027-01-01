@@ -9,17 +9,28 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -42,10 +53,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,13 +78,14 @@ import com.google.zxing.common.HybridBinarizer
 import com.senseishare.app.theme.SenseiColors
 import com.senseishare.app.ui.components.senseiBounceClick
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Live CameraX + ZXing QR viewfinder with stride-safe YUV decoding, GlobalHistogram fallback,
- * tap-to-focus, auto re-arm cooldown, obsidian corner reticle, animated laser beam, and torch toggle.
+ * tap-to-focus, auto re-arm cooldown, scan-lock burst animation, laser beam, and torch toggle.
  */
 @Composable
 fun QrScannerView(
@@ -85,19 +102,78 @@ fun QrScannerView(
     var previewUseCase by remember { mutableStateOf<Preview?>(null) }
     var analysisUseCase by remember { mutableStateOf<ImageAnalysis?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
+    var lockedCode by remember { mutableStateOf<String?>(null) }
 
     val lastScanMs = remember { AtomicLong(0L) }
     val lastCode = remember { arrayOf("") }
     val pausedFlag = remember { AtomicBoolean(scanPaused) }
+    val lockedFlag = remember { AtomicBoolean(false) }
     val executor = remember { Executors.newSingleThreadExecutor() }
+
+    val lockProgress = remember { Animatable(0f) }
+    val pulseProgress = remember { Animatable(0f) }
+    val checkProgress = remember { Animatable(0f) }
 
     LaunchedEffect(scanPaused) {
         pausedFlag.set(scanPaused)
+        if (!scanPaused && lockedCode != null) {
+            lockedCode = null
+            lockedFlag.set(false)
+            lockProgress.snapTo(0f)
+            pulseProgress.snapTo(0f)
+            checkProgress.snapTo(0f)
+        }
     }
 
     LaunchedEffect(resetKey) {
         lastScanMs.set(0L)
         lastCode[0] = ""
+        lockedCode = null
+        lockedFlag.set(false)
+        lockProgress.snapTo(0f)
+        pulseProgress.snapTo(0f)
+        checkProgress.snapTo(0f)
+    }
+
+    // Play a crisp lock-on sequence when a QR is decoded before invoking onQrDetected
+    LaunchedEffect(lockedCode) {
+        val code = lockedCode ?: return@LaunchedEffect
+        lockProgress.snapTo(0f)
+        pulseProgress.snapTo(0f)
+        checkProgress.snapTo(0f)
+        val snapJob = launch {
+            lockProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 260, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f))
+            )
+        }
+        val ringJob = launch {
+            pulseProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 520, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f))
+            )
+        }
+        val checkJob = launch {
+            delay(80L)
+            checkProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 320, easing = CubicBezierEasing(0.2f, 0.9f, 0.25f, 1f))
+            )
+        }
+        delay(500L)
+        snapJob.join()
+        onQrDetected(code)
+        // If parent didn't pause scanning (e.g., invalid QR toast), gracefully unlock shortly after
+        delay(1000L)
+        ringJob.join()
+        checkJob.join()
+        if (!pausedFlag.get() && lockedCode == code) {
+            lockedCode = null
+            lockedFlag.set(false)
+            lockProgress.snapTo(0f)
+            pulseProgress.snapTo(0f)
+            checkProgress.snapTo(0f)
+        }
     }
 
     // Automatically forget the last rejected code so the user can re-scan smoothly
@@ -142,7 +218,11 @@ fun QrScannerView(
         modifier = modifier
             .clip(RoundedCornerShape(28.dp))
             .background(SenseiColors.Carbon)
-            .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(28.dp))
+            .border(
+                width = if (lockedCode != null) 1.5.dp else 1.dp,
+                color = if (lockedCode != null) SenseiColors.StatusReady.copy(alpha = 0.72f) else SenseiColors.Hairline,
+                shape = RoundedCornerShape(28.dp)
+            )
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -181,16 +261,17 @@ fun QrScannerView(
                                 it.setAnalyzer(
                                     executor,
                                     ZxingQrAnalyzer { code ->
-                                        if (pausedFlag.get()) return@ZxingQrAnalyzer
+                                        if (pausedFlag.get() || lockedFlag.get()) return@ZxingQrAnalyzer
                                         val now = System.currentTimeMillis()
                                         val prev = lastScanMs.get()
                                         if (code == lastCode[0] && now - prev < 2600L) return@ZxingQrAnalyzer
                                         if (now - prev < 1400L) return@ZxingQrAnalyzer
                                         lastCode[0] = code
                                         lastScanMs.set(now)
+                                        lockedFlag.set(true)
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                         ContextCompat.getMainExecutor(ctx).execute {
-                                            onQrDetected(code)
+                                            lockedCode = code
                                         }
                                     }
                                 )
@@ -232,17 +313,68 @@ fun QrScannerView(
             }
         }
 
-        // Crisp metallic corner brackets + moving laser scan line
+        // Crisp metallic corner brackets + moving laser scan line + scan-lock shockwave animation
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val frameSize = size.minDimension * 0.68f
+            val lockP = lockProgress.value
+            val pulseP = pulseProgress.value
+            val baseFrame = size.minDimension * 0.68f
+            // Brackets snap inward smoothly on QR lock
+            val frameSize = baseFrame * (1f - 0.14f * lockP)
             val left = (size.width - frameSize) / 2f
             val top = (size.height - frameSize) / 2f
             val right = left + frameSize
             val bottom = top + frameSize
-            val corner = frameSize * 0.16f
-            val stroke = 3.dp.toPx()
+            val corner = frameSize * (0.16f + 0.08f * lockP)
+            val stroke = (3f + 1.2f * lockP).dp.toPx()
 
-            val bracketColor = SenseiColors.Titanium
+            // Soft dark dim when QR locks so the checkmark & pulse stand out cleanly
+            if (lockP > 0f) {
+                drawRect(color = Color.Black.copy(alpha = 0.42f * lockP))
+                // Expanding emerald shockwave ring
+                if (pulseP > 0f && pulseP < 1f) {
+                    val ringRadius = (frameSize * 0.28f) + (frameSize * 0.52f) * pulseP
+                    drawCircle(
+                        color = SenseiColors.StatusReady.copy(alpha = (1f - pulseP) * 0.7f),
+                        radius = ringRadius,
+                        center = center,
+                        style = Stroke(width = (3.5f * (1f - pulseP) + 0.5f).dp.toPx())
+                    )
+                    drawCircle(
+                        color = SenseiColors.Titanium.copy(alpha = (1f - pulseP) * 0.35f),
+                        radius = ringRadius * 0.78f,
+                        center = center,
+                        style = Stroke(width = (1.5f * (1f - pulseP) + 0.4f).dp.toPx())
+                    )
+                }
+                // Soft emerald corner glow wash
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            SenseiColors.StatusReady.copy(alpha = 0.20f * lockP),
+                            Color.Transparent
+                        ),
+                        center = center,
+                        radius = frameSize * 0.75f
+                    ),
+                    radius = frameSize * 0.75f,
+                    center = center
+                )
+            }
+
+            val bracketColor = lerp(SenseiColors.Titanium, SenseiColors.StatusReady, lockP)
+            if (lockP > 0f) {
+                val glowColor = SenseiColors.StatusReady.copy(alpha = 0.30f * lockP)
+                val glowW = stroke * 2.4f
+                drawLine(glowColor, Offset(left, top + corner), Offset(left, top), glowW, StrokeCap.Round)
+                drawLine(glowColor, Offset(left, top), Offset(left + corner, top), glowW, StrokeCap.Round)
+                drawLine(glowColor, Offset(right - corner, top), Offset(right, top), glowW, StrokeCap.Round)
+                drawLine(glowColor, Offset(right, top), Offset(right, top + corner), glowW, StrokeCap.Round)
+                drawLine(glowColor, Offset(left, bottom - corner), Offset(left, bottom), glowW, StrokeCap.Round)
+                drawLine(glowColor, Offset(left, bottom), Offset(left + corner, bottom), glowW, StrokeCap.Round)
+                drawLine(glowColor, Offset(right - corner, bottom), Offset(right, bottom), glowW, StrokeCap.Round)
+                drawLine(glowColor, Offset(right, bottom - corner), Offset(right, bottom), glowW, StrokeCap.Round)
+            }
+
             drawLine(bracketColor, Offset(left, top + corner), Offset(left, top), stroke, StrokeCap.Round)
             drawLine(bracketColor, Offset(left, top), Offset(left + corner, top), stroke, StrokeCap.Round)
             drawLine(bracketColor, Offset(right - corner, top), Offset(right, top), stroke, StrokeCap.Round)
@@ -252,35 +384,108 @@ fun QrScannerView(
             drawLine(bracketColor, Offset(right - corner, bottom), Offset(right, bottom), stroke, StrokeCap.Round)
             drawLine(bracketColor, Offset(right, bottom - corner), Offset(right, bottom), stroke, StrokeCap.Round)
 
-            val laserY = top + frameSize * beamPosState.value
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        Color.White.copy(alpha = 0.22f),
-                        Color.Transparent
+            // Hide laser beam smoothly as soon as a QR locks
+            val beamAlpha = (1f - lockP * 1.4f).coerceIn(0f, 1f)
+            if (beamAlpha > 0.01f) {
+                val laserY = top + frameSize * beamPosState.value
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.22f * beamAlpha),
+                            Color.Transparent
+                        ),
+                        startY = laserY - 18.dp.toPx(),
+                        endY = laserY + 18.dp.toPx()
                     ),
-                    startY = laserY - 18.dp.toPx(),
-                    endY = laserY + 18.dp.toPx()
-                ),
-                topLeft = Offset(left + 8.dp.toPx(), laserY - 18.dp.toPx()),
-                size = androidx.compose.ui.geometry.Size(frameSize - 16.dp.toPx(), 36.dp.toPx())
-            )
-            drawLine(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        SenseiColors.Titanium,
-                        Color.Transparent
+                    topLeft = Offset(left + 8.dp.toPx(), laserY - 18.dp.toPx()),
+                    size = androidx.compose.ui.geometry.Size(frameSize - 16.dp.toPx(), 36.dp.toPx())
+                )
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            SenseiColors.Titanium.copy(alpha = beamAlpha),
+                            Color.Transparent
+                        ),
+                        startX = left,
+                        endX = right
                     ),
-                    startX = left,
-                    endX = right
-                ),
-                start = Offset(left + 6.dp.toPx(), laserY),
-                end = Offset(right - 6.dp.toPx(), laserY),
-                strokeWidth = 2.dp.toPx(),
-                cap = StrokeCap.Round
-            )
+                    start = Offset(left + 6.dp.toPx(), laserY),
+                    end = Offset(right - 6.dp.toPx(), laserY),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+
+        // Centered QR Locked checkmark disc + pill
+        AnimatedVisibility(
+            visible = lockedCode != null,
+            enter = fadeIn(tween(150)) + scaleIn(
+                initialScale = 0.65f,
+                animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f)
+            ),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(68.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xE60B0F0D))
+                        .border(1.8.dp, SenseiColors.StatusReady, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.size(34.dp)) {
+                        val p = checkProgress.value.coerceIn(0f, 1f)
+                        val start = Offset(size.width * 0.16f, size.height * 0.52f)
+                        val mid = Offset(size.width * 0.40f, size.height * 0.76f)
+                        val end = Offset(size.width * 0.84f, size.height * 0.24f)
+                        val path = Path().apply {
+                            moveTo(start.x, start.y)
+                            val p1 = (p * 2f).coerceIn(0f, 1f)
+                            lineTo(
+                                start.x + (mid.x - start.x) * p1,
+                                start.y + (mid.y - start.y) * p1
+                            )
+                            if (p > 0.5f) {
+                                val p2 = ((p - 0.5f) * 2f).coerceIn(0f, 1f)
+                                lineTo(
+                                    mid.x + (end.x - mid.x) * p2,
+                                    mid.y + (end.y - mid.y) * p2
+                                )
+                            }
+                        }
+                        drawPath(
+                            path = path,
+                            color = SenseiColors.StatusReady,
+                            style = Stroke(width = 3.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xE60B0F0D))
+                        .border(1.dp, SenseiColors.StatusReady.copy(alpha = 0.65f), RoundedCornerShape(50))
+                        .padding(horizontal = 14.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = "QR LOCKED",
+                        color = SenseiColors.StatusReady,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.6.sp
+                    )
+                }
+            }
         }
 
         // Torch button

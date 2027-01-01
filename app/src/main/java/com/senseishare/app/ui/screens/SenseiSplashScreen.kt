@@ -15,8 +15,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -104,7 +102,6 @@ fun SenseiSplashScreen(
     val chip3 = remember { Animatable(0f) }
     val barProgress = remember { Animatable(0f) }
     val footerAlpha = remember { Animatable(0f) }
-    val skipAlpha = remember { Animatable(0f) }
     val exitProgress = remember { Animatable(0f) }
 
     var statusIndex by remember { mutableIntStateOf(0) }
@@ -139,10 +136,6 @@ fun SenseiSplashScreen(
             }
             launch {
                 glowAlpha.animateTo(1f, tween(durationMillis = 1000, easing = FastOutSlowInEasing))
-            }
-            launch {
-                delay(550)
-                skipAlpha.animateTo(1f, tween(durationMillis = 450))
             }
             launch {
                 delay(200)
@@ -244,13 +237,6 @@ fun SenseiSplashScreen(
             .drawBehind {
                 drawRect(SenseiColors.Obsidian.copy(alpha = (1f - exitProgress.value).coerceIn(0f, 1f)))
             }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                onExitProgress(1f)
-                onFinished()
-            }
     ) {
         // Fullscreen ambient mist particles & soft backdrop vignette
         Canvas(
@@ -275,34 +261,6 @@ fun SenseiSplashScreen(
                     center = Offset(px, py)
                 )
             }
-        }
-
-        // Subtle top-right Skip pill
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(top = 14.dp, end = 18.dp)
-                .graphicsLayer {
-                    val contentAlpha = (1f - exitProgress.value * 1.2f).coerceIn(0f, 1f)
-                    alpha = (skipAlpha.value * contentAlpha).coerceIn(0f, 1f)
-                }
-                .clip(RoundedCornerShape(50))
-                .background(Color(0x80151519))
-                .border(0.75.dp, Color(0x22FFFFFF), RoundedCornerShape(50))
-                .clickable {
-                    onExitProgress(1f)
-                    onFinished()
-                }
-                .padding(horizontal = 14.dp, vertical = 6.dp)
-        ) {
-            Text(
-                text = "Skip",
-                fontFamily = SenseiFontFamily,
-                color = SenseiColors.Ash,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium
-            )
         }
 
         // Center Brand Lockup
@@ -644,16 +602,6 @@ private fun SplashFooter(
                     )
             )
         }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Text(
-            text = "Tap anywhere to skip",
-            fontFamily = SenseiFontFamily,
-            color = SenseiColors.Smoke,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Normal
-        )
     }
 }
 
