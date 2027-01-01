@@ -249,15 +249,17 @@
     } catch { return null; }
   }
 
-  let ws = null, pc = null, dc = null, joinTimer = null, pingTimer = null, cancelled = false;
+  let socks = [], pc = null, dc = null, joinTimer = null, pingTimer = null, cancelled = false;
   let expectedTotal = 0, receivedTotal = 0, curFile = null, curParts = [], curCrc = 0, curWritable = null;
   let lastTick = 0, lastBytes = 0, smoothBps = 0, completedCount = 0, dirHandle = null;
   let recvChain = Promise.resolve();
+  const seenIds = new Set();
 
   function cleanup() {
     if (joinTimer) { clearInterval(joinTimer); joinTimer = null; }
     if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
-    if (ws) { try { ws.close(); } catch {} ws = null; }
+    for (const s of socks) { try { s.close(); } catch {} }
+    socks = [];
     if (dc) { try { dc.close(); } catch {} dc = null; }
     if (pc) { try { pc.close(); } catch {} pc = null; }
   }
@@ -278,10 +280,9 @@
     }
   }
 
-  function connectBroker(idx, subTopic, key, onMsg) {
+  function connectSingleBroker(url, subTopic, key, onMsg) {
     return new Promise((resolve, reject) => {
-      if (idx >= BROKERS.length) return reject(new Error("Could not reach Wormhole signaling."));
-      const sock = new WebSocket(BROKERS[idx], "mqtt");
+      const sock = new WebSocket(url, "mqtt");
       sock.binaryType = "arraybuffer";
       let done = false;
       const timer = setTimeout(() => { if (!done) { try { sock.close(); } catch {} reject(new Error("timeout")); } }, 8000);
@@ -295,21 +296,52 @@
             done = true; clearTimeout(timer); resolve(sock);
           } else if (f.t === "pub") {
             const pt = await decSig(key, f.payload);
-            if (pt) onMsg(pt);
+            if (!pt) continue;
+            try {
+              const mid = JSON.parse(pt).mid;
+              if (mid) {
+                if (seenIds.has(mid)) continue;
+                seenIds.add(mid);
+                if (seenIds.size > 300) seenIds.delete(seenIds.values().next().value);
+              }
+            } catch {}
+            onMsg(pt);
           }
         }
       };
       sock.onerror = () => { if (!done) { clearTimeout(timer); reject(new Error("ws error")); } };
       sock.onclose = () => { if (!done) { clearTimeout(timer); reject(new Error("ws closed")); } };
-    }).catch(() => connectBroker(idx + 1, subTopic, key, onMsg));
+    });
+  }
+
+  async function connectAllBrokers(subTopic, key, onMsg) {
+    const settled = await Promise.allSettled(BROKERS.map(u => connectSingleBroker(u, subTopic, key, onMsg)));
+    const live = settled.filter(r => r.status === "fulfilled").map(r => r.value);
+    if (!live.length) throw new Error("Could not reach signaling brokers.");
+    return live;
+  }
+
+  function waitIceComplete(peer, ms = 2500) {
+    if (peer.iceGatheringState === "complete") return Promise.resolve();
+    return new Promise((resolve) => {
+      const t = setTimeout(resolve, ms);
+      const onG = () => {
+        if (peer.iceGatheringState === "complete") {
+          clearTimeout(t);
+          peer.removeEventListener("icegatheringstatechange", onG);
+          resolve();
+        }
+      };
+      peer.addEventListener("icegatheringstatechange", onG);
+    });
   }
 
   async function joinCode() {
     const code = codeInput.value.replace(/\D/g, "").slice(0, 6);
     if (code.length !== 6) { setStatus("Enter a valid 6-digit code.", "err"); return; }
-    cancelled = false; completedCount = 0; receivedTotal = 0; lastTick = performance.now(); lastBytes = 0; smoothBps = 0;
+    cancelled = false; completedCount = 0; receivedTotal = 0; lastTick = performance.now(); lastBytes = 0; smoothBps = 0; seenIds.clear();
     findBtn.disabled = true;
-    setStatus("Connecting to Wormhole " + code.slice(0,3) + " " + code.slice(3) + "…");
+    setStatus("Connecting to signaling brokers…");
 
     try {
       const base = await topicBase(code);
@@ -317,12 +349,16 @@
       const key = await roomKey(code);
       const rxId = Math.random().toString(16).slice(2, 12);
       const pendingCandidates = [];
-      let remoteSet = false;
+      let remoteSet = false, txReady = false;
 
       const sendEnc = async (obj) => {
-        if (!ws || ws.readyState !== 1) return;
-        const env = await encSig(key, JSON.stringify(obj));
-        ws.send(encPub(txTopic, env));
+        if (!socks.length) return;
+        const stamped = Object.assign({ mid: Math.random().toString(16).slice(2, 14) }, obj);
+        const env = await encSig(key, JSON.stringify(stamped));
+        const pkt = encPub(txTopic, env);
+        for (const s of socks) {
+          if (s.readyState === 1) { try { s.send(pkt); } catch {} }
+        }
       };
 
       const onMsg = async (pt) => {
@@ -332,10 +368,10 @@
           if (joinTimer) { clearInterval(joinTimer); joinTimer = null; }
           remoteSet = true;
           expectedTotal = obj.totalBytes || 0;
-          setStatus("Handshake found • opening encrypted P2P tunnel…");
+          setStatus("Sender found • gathering P2P route…");
           pc = new RTCPeerConnection({ iceServers: STUN });
           pc.onicecandidate = (ev) => {
-            if (ev.candidate && !cancelled) {
+            if (ev.candidate && !cancelled && txReady) {
               sendEnc({ t: "ice", role: "receiver", sdpMid: ev.candidate.sdpMid || "", sdpMLineIndex: ev.candidate.sdpMLineIndex || 0, candidate: ev.candidate.candidate });
             }
           };
@@ -347,7 +383,7 @@
           };
           pc.ondatachannel = (ev) => {
             dc = ev.channel; dc.binaryType = "arraybuffer";
-            dc.onopen = () => { if (ws) { try { ws.close(); } catch {} ws = null; } if (pingTimer) { clearInterval(pingTimer); pingTimer = null; } };
+            dc.onopen = () => { for (const s of socks) { try { s.close(); } catch {} } socks = []; if (pingTimer) { clearInterval(pingTimer); pingTimer = null; } };
             dc.onmessage = (msg) => {
               if (cancelled) return;
               if (typeof msg.data === "string") {
@@ -414,7 +450,10 @@
           for (const c of pendingCandidates.splice(0)) pc.addIceCandidate(c).catch(() => {});
           const ans = await pc.createAnswer();
           await pc.setLocalDescription(ans);
-          await sendEnc({ t: "answer", rxId, sdp: ans.sdp });
+          await waitIceComplete(pc, 2500);
+          await sendEnc({ t: "answer", rxId, sdp: (pc.localDescription && pc.localDescription.sdp) || ans.sdp });
+          txReady = true;
+          setStatus("Linking encrypted P2P tunnel…");
         } else if (obj.t === "ice" && obj.role === "sender") {
           const cand = { sdpMid: obj.sdpMid, sdpMLineIndex: obj.sdpMLineIndex, candidate: obj.candidate };
           if (pc && remoteSet) pc.addIceCandidate(cand).catch(() => {});
@@ -422,12 +461,16 @@
         }
       };
 
-      ws = await connectBroker(0, rxTopic, key, onMsg);
-      pingTimer = setInterval(() => { if (ws && ws.readyState === 1) ws.send(new Uint8Array([0xC0, 0x00])); }, 18000);
+      socks = await connectAllBrokers(rxTopic, key, onMsg);
+      setStatus("Calling sender (" + socks.length + "/2 brokers online)…");
+      pingTimer = setInterval(() => {
+        const ping = new Uint8Array([0xC0, 0x00]);
+        for (const s of socks) { if (s.readyState === 1) { try { s.send(ping); } catch {} } }
+      }, 18000);
       sendEnc({ t: "join", rxId });
       let tries = 1;
       joinTimer = setInterval(() => {
-        if (remoteSet || tries++ >= 6) {
+        if (remoteSet || tries++ >= 8) {
           clearInterval(joinTimer); joinTimer = null;
           if (!remoteSet) { setStatus("No active sender found for that code. Keep the sender screen open.", "err"); cleanup(); }
           return;

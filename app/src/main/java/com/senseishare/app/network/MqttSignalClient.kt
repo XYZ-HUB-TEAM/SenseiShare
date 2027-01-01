@@ -4,6 +4,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -15,16 +18,24 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
+import org.json.JSONObject
 import java.io.IOException
+import java.util.Collections
+import java.util.LinkedHashMap
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Lightweight zero-setup signaling transport over TLS WebSockets (`wss://`) using MQTT 3.1.1.
- * Automatically tries primary (`broker.emqx.io`) and backup (`broker.hivemq.com`) brokers,
- * and encrypts every signaling envelope with AES-256-GCM keyed from the 6-digit Wormhole code.
+ * Multi-broker TLS WebSocket (`wss://`) MQTT 3.1.1 signaling client.
+ *
+ * Fixes the v1.0.9 dual-broker split-brain bug:
+ * - Connects to ALL brokers (`broker.emqx.io` AND `broker.hivemq.com`) in parallel.
+ * - Broadcasts every AES-256-GCM encrypted message across every live broker socket.
+ * - Deduplicates incoming messages by `mid` so even if one phone is behind a carrier firewall
+ *   that drops one broker, both phones still complete the WebRTC handshake cleanly.
  */
 class MqttSignalClient(
     private val scope: CoroutineScope
@@ -35,15 +46,25 @@ class MqttSignalClient(
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
-    @Volatile
-    private var webSocket: WebSocket? = null
+    private class BrokerConn(val url: String, @Volatile var ws: WebSocket? = null)
+
+    private val connections = CopyOnWriteArrayList<BrokerConn>()
     private var pingJob: Job? = null
     private val closed = AtomicBoolean(false)
     private val packetId = AtomicInteger(1)
 
-    @Volatile
-    var activeBrokerUrl: String = ""
-        private set
+    // Bounded insertion-order LRU set for cross-broker message deduplication
+    private val seenIds: MutableSet<String> = Collections.synchronizedSet(
+        Collections.newSetFromMap(
+            object : LinkedHashMap<String, Boolean>(256, 0.75f, false) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean =
+                    size > 300
+            }
+        )
+    )
+
+    val connectedBrokerCount: Int
+        get() = connections.count { it.ws != null }
 
     suspend fun connectAndSubscribe(
         code: String,
@@ -53,21 +74,55 @@ class MqttSignalClient(
             MqttSignalCodec.DEFAULT_BACKUP_BROKER
         ),
         onEncryptedMessage: (topic: String, plaintextJson: String) -> Unit,
-        onDisconnected: (String) -> Unit
-    ): String {
+        onAllDisconnected: (String) -> Unit
+    ): Int {
+        close()
         closed.set(false)
-        var lastError = "Could not connect to Wormhole signaling"
-        for (brokerUrl in brokers) {
-            try {
-                connectSingle(brokerUrl, code, subTopic, onEncryptedMessage, onDisconnected)
-                activeBrokerUrl = brokerUrl
-                return brokerUrl
-            } catch (e: Exception) {
-                lastError = e.message ?: "Broker $brokerUrl failed"
-                closeSocketOnly()
+        seenIds.clear()
+
+        val errors = Collections.synchronizedList(mutableListOf<String>())
+        val connected = coroutineScope {
+            brokers.map { url ->
+                async(Dispatchers.IO) {
+                    try {
+                        val conn = connectSingle(url, code, subTopic, onEncryptedMessage) { reason ->
+                            connections.removeAll { it.url == url }
+                            if (!closed.get() && connections.isEmpty()) {
+                                onAllDisconnected(reason)
+                            }
+                        }
+                        connections.add(conn)
+                        true
+                    } catch (e: Exception) {
+                        errors.add("$url: ${e.message ?: "failed"}")
+                        false
+                    }
+                }
+            }.awaitAll()
+        }
+
+        val liveCount = connected.count { it }
+        if (liveCount == 0) {
+            throw IOException(
+                "Could not reach signaling brokers (${errors.joinToString(" | ").take(140)})"
+            )
+        }
+
+        pingJob?.cancel()
+        pingJob = scope.launch(Dispatchers.IO) {
+            while (isActive && !closed.get()) {
+                delay(18_000L)
+                if (closed.get()) break
+                val pingFrame = MqttSignalCodec.encodePingReq().toByteString()
+                for (conn in connections) {
+                    try {
+                        conn.ws?.send(pingFrame)
+                    } catch (_: Exception) {
+                    }
+                }
             }
         }
-        throw IOException("Zero-setup signaling unreachable: $lastError")
+        return liveCount
     }
 
     private suspend fun connectSingle(
@@ -76,10 +131,11 @@ class MqttSignalClient(
         subTopic: String,
         onEncryptedMessage: (topic: String, plaintextJson: String) -> Unit,
         onDisconnected: (String) -> Unit
-    ) {
+    ): BrokerConn {
         val connAck = CompletableDeferred<Boolean>()
         val subAck = CompletableDeferred<Boolean>()
         val clientId = "ss-" + UUID.randomUUID().toString().replace("-", "").take(12)
+        val holder = BrokerConn(brokerUrl)
 
         val request = Request.Builder()
             .url(brokerUrl)
@@ -99,7 +155,10 @@ class MqttSignalClient(
                         is MqttSignalCodec.ConnAck -> {
                             if (frame.ok) {
                                 connAck.complete(true)
-                                val sub = MqttSignalCodec.encodeSubscribe(packetId.getAndIncrement(), subTopic)
+                                val sub = MqttSignalCodec.encodeSubscribe(
+                                    packetId.getAndIncrement(),
+                                    subTopic
+                                )
                                 webSocket.send(sub.toByteString())
                             } else {
                                 connAck.complete(false)
@@ -109,10 +168,17 @@ class MqttSignalClient(
                             subAck.complete(true)
                         }
                         is MqttSignalCodec.PublishFrame -> {
-                            val plaintext = MqttSignalCodec.decryptSignal(code, frame.payload)
-                            if (plaintext != null) {
-                                onEncryptedMessage(frame.topic, plaintext)
+                            val plaintext = MqttSignalCodec.decryptSignal(code, frame.payload) ?: continue
+                            val msgId = try {
+                                JSONObject(plaintext).optString("mid").takeIf { it.isNotBlank() }
+                            } catch (_: Exception) {
+                                null
                             }
+                            if (msgId != null && !seenIds.add(msgId)) {
+                                // Already delivered via the other broker
+                                continue
+                            }
+                            onEncryptedMessage(frame.topic, plaintext)
                         }
                         MqttSignalCodec.PingResp -> {}
                     }
@@ -120,66 +186,79 @@ class MqttSignalClient(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                holder.ws = null
                 if (!connAck.isCompleted) connAck.completeExceptionally(t)
                 if (!subAck.isCompleted) subAck.completeExceptionally(t)
-                if (!closed.get() && this@MqttSignalClient.webSocket === webSocket) {
+                if (!closed.get()) {
                     onDisconnected(t.message ?: "Signaling connection lost")
                 }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                holder.ws = null
                 if (!connAck.isCompleted) connAck.complete(false)
                 if (!subAck.isCompleted) subAck.complete(false)
-                if (!closed.get() && this@MqttSignalClient.webSocket === webSocket) {
+                if (!closed.get()) {
                     onDisconnected(reason.ifBlank { "Signaling connection closed" })
                 }
             }
         })
-        webSocket = ws
+        holder.ws = ws
 
-        val connected = withTimeoutOrNull(8_000L) { connAck.await() } ?: false
-        if (!connected) throw IOException("Broker CONNACK failed for $brokerUrl")
-
-        val subscribed = withTimeoutOrNull(6_000L) { subAck.await() } ?: false
-        if (!subscribed) throw IOException("Broker SUBACK failed for $brokerUrl")
-
-        pingJob?.cancel()
-        pingJob = scope.launch(Dispatchers.IO) {
-            while (isActive && !closed.get()) {
-                delay(18_000L)
-                if (!closed.get()) {
-                    try {
-                        webSocket?.send(MqttSignalCodec.encodePingReq().toByteString())
-                    } catch (_: Exception) {
-                        break
-                    }
-                }
-            }
+        try {
+            val connected = withTimeoutOrNull(8_000L) { connAck.await() } ?: false
+            if (!connected) throw IOException("CONNACK timeout/rejected")
+            val subscribed = withTimeoutOrNull(6_000L) { subAck.await() } ?: false
+            if (!subscribed) throw IOException("SUBACK timeout")
+        } catch (e: Exception) {
+            holder.ws = null
+            try { ws.close(1000, "abort") } catch (_: Exception) {}
+            throw e
         }
+        return holder
     }
 
     fun publishEncrypted(code: String, topic: String, plaintextJson: String): Boolean {
-        val ws = webSocket ?: return false
+        val snapshot = connections.toList()
+        if (snapshot.isEmpty()) return false
         return try {
-            val env = MqttSignalCodec.encryptSignal(code, plaintextJson)
-            val pkt = MqttSignalCodec.encodePublish(topic, env)
-            ws.send(pkt.toByteString())
+            // Attach a unique message ID so dual-broker delivery deduplicates cleanly on receiver
+            val stamped = try {
+                val obj = JSONObject(plaintextJson)
+                if (!obj.has("mid")) {
+                    obj.put("mid", UUID.randomUUID().toString().replace("-", "").take(12))
+                }
+                obj.toString()
+            } catch (_: Exception) {
+                plaintextJson
+            }
+            val env = MqttSignalCodec.encryptSignal(code, stamped)
+            val pkt = MqttSignalCodec.encodePublish(topic, env).toByteString()
+            var anySent = false
+            for (conn in snapshot) {
+                val ws = conn.ws ?: continue
+                if (try { ws.send(pkt) } catch (_: Exception) { false }) {
+                    anySent = true
+                }
+            }
+            anySent
         } catch (_: Exception) {
             false
         }
     }
 
-    private fun closeSocketOnly() {
-        pingJob?.cancel()
-        pingJob = null
-        val ws = webSocket
-        webSocket = null
-        try { ws?.send(MqttSignalCodec.encodeDisconnect().toByteString()) } catch (_: Exception) {}
-        try { ws?.close(1000, "done") } catch (_: Exception) {}
-    }
-
     fun close() {
         closed.set(true)
-        closeSocketOnly()
+        pingJob?.cancel()
+        pingJob = null
+        val snapshot = connections.toList()
+        connections.clear()
+        val disc = MqttSignalCodec.encodeDisconnect().toByteString()
+        for (conn in snapshot) {
+            val ws = conn.ws
+            conn.ws = null
+            try { ws?.send(disc) } catch (_: Exception) {}
+            try { ws?.close(1000, "done") } catch (_: Exception) {}
+        }
     }
 }
