@@ -23,6 +23,8 @@
   &nbsp;•&nbsp;
   <a href="https://github.com/XYZ-HUB-TEAM/SenseiShare/releases"><strong>📦 All Releases</strong></a>
   &nbsp;•&nbsp;
+  <a href="#-app-preview"><strong>📸 Previews</strong></a>
+  &nbsp;•&nbsp;
   <a href="#-how-it-works"><strong>⚙ How It Works</strong></a>
   &nbsp;•&nbsp;
   <a href="#-credits--acknowledgments"><strong>🙏 Credits</strong></a>
@@ -31,6 +33,20 @@
 <br />
 
 *No accounts. No ads. No tracking. No file-size cloud caps.*
+
+</div>
+
+---
+
+## 📸 App Preview
+
+<div align="center">
+
+| **Home & Live Radar** | **Send • Wi-Fi LAN & QR** | **Send • Offline Hotspot** |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/01-home-radar.jpg" alt="Sensei Share Home and Live Radar" width="230" /> | <img src="docs/screenshots/02-send-wifi-qr.jpg" alt="Sensei Share Wi-Fi LAN and Branded QR" width="230" /> | <img src="docs/screenshots/03-send-hotspot.jpg" alt="Sensei Share Offline Hotspot Mode" width="230" /> |
+| **Send • Live P2P Wormhole** | **Receive • QR Scanner** | **Transfer History** |
+| <img src="docs/screenshots/04-send-wormhole.jpg" alt="Sensei Share Live P2P Wormhole" width="230" /> | <img src="docs/screenshots/05-receive-scanner.jpg" alt="Sensei Share QR Scanner and Wormhole Join" width="230" /> | <img src="docs/screenshots/06-history.jpg" alt="Sensei Share Transfer History" width="230" /> |
 
 </div>
 
@@ -195,7 +211,9 @@ SenseiShare/
 │       │   │                                        # HistoryScreen, SettingsSheet
 │       │   └── res/                                 # Logo assets, bundled Inter fonts, FileProvider XML
 │       └── test/java/com/senseishare/app/           # 24 JUnit unit tests (models, engine, QR, Wormhole, updater)
-├── docs/index.html                                  # Live zero-backend Wormhole Web Receiver (GitHub Pages)
+├── docs/
+│   ├── index.html                                   # Live zero-backend Wormhole Web Receiver (GitHub Pages)
+│   └── screenshots/                                 # App preview screenshots featured in this README
 ├── remote-worker/                                   # Optional self-hosted Cloudflare Worker + D1 signaling server
 └── releases/                                        # Versioned signed APKs (v1.0.0 – v1.0.15)
 ```
