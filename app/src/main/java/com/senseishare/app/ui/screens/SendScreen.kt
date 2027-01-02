@@ -178,12 +178,7 @@ fun SendScreen(
 
     LazyColumn(
         modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF101014), SenseiColors.Obsidian)
-                )
-            ),
+            .fillMaxSize(),
         contentPadding = PaddingValues(top = 18.dp, bottom = 114.dp, start = 20.dp, end = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {

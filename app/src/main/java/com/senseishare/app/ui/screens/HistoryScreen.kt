@@ -194,13 +194,7 @@ fun HistoryScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color(0xFF0E0E12), SenseiColors.Obsidian, SenseiColors.Obsidian)
-                    )
-                ),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 18.dp, bottom = 114.dp, start = 20.dp, end = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {

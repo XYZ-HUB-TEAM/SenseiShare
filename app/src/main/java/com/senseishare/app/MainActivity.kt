@@ -74,6 +74,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -111,6 +112,7 @@ import com.senseishare.app.ui.components.IncomingRequestSheet
 import com.senseishare.app.ui.components.LegalSheet
 import com.senseishare.app.ui.components.LegalTab
 import com.senseishare.app.ui.components.SenseiFloatingDock
+import com.senseishare.app.ui.components.SnowParticlesBackground
 import com.senseishare.app.ui.components.TransferProgressOverlay
 import com.senseishare.app.ui.components.UpdateDialog
 import com.senseishare.app.ui.components.UpdateDialogState
@@ -610,8 +612,20 @@ private fun SenseiShareRoot(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(SenseiColors.Obsidian)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF101015), SenseiColors.Obsidian, Color(0xFF070709))
+                )
+            )
     ) {
+        // Persistent parallax white snow drifting behind all tabs & swooshing when switching tabs
+        if (!showSplash) {
+            SnowParticlesBackground(
+                tabIndex = selectedTab.ordinal,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()

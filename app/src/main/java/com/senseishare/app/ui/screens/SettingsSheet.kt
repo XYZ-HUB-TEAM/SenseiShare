@@ -364,12 +364,17 @@ fun SettingsSheet(
                 }
 
                 // Auto Updater check row
+                val hasUpdate = updateStatusText?.contains("available", ignoreCase = true) == true
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(SenseiColors.Graphite)
-                        .border(0.9.dp, SenseiColors.Hairline, RoundedCornerShape(14.dp))
+                        .border(
+                            0.9.dp,
+                            if (hasUpdate) SenseiColors.StatusReady.copy(alpha = 0.50f) else SenseiColors.Hairline,
+                            RoundedCornerShape(14.dp)
+                        )
                         .padding(horizontal = 14.dp, vertical = 11.dp)
                 ) {
                     Row(
@@ -387,11 +392,7 @@ fun SettingsSheet(
                             )
                             Text(
                                 text = updateStatusText ?: "Installed: v${BuildConfig.VERSION_NAME}",
-                                color = if (updateStatusText?.contains("available", ignoreCase = true) == true) {
-                                    SenseiColors.StatusReady
-                                } else {
-                                    SenseiColors.Silver
-                                },
+                                color = if (hasUpdate) SenseiColors.StatusReady else SenseiColors.Silver,
                                 fontSize = 11.5.sp,
                                 maxLines = 1
                             )
@@ -400,8 +401,12 @@ fun SettingsSheet(
                             modifier = Modifier
                                 .height(36.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF1F1F28))
-                                .border(0.8.dp, SenseiColors.HairlineBright, RoundedCornerShape(10.dp))
+                                .background(if (hasUpdate) SenseiColors.StatusReady else Color(0xFF1F1F28))
+                                .border(
+                                    0.8.dp,
+                                    if (hasUpdate) Color.Transparent else SenseiColors.HairlineBright,
+                                    RoundedCornerShape(10.dp)
+                                )
                                 .senseiBounceClick {
                                     if (!checkingUpdate) onCheckForUpdates()
                                 }
@@ -409,8 +414,12 @@ fun SettingsSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = if (checkingUpdate) "CHECKING…" else "CHECK",
-                                color = SenseiColors.Titanium,
+                                text = when {
+                                    checkingUpdate -> "CHECKING…"
+                                    hasUpdate -> "VIEW"
+                                    else -> "CHECK"
+                                },
+                                color = if (hasUpdate) SenseiColors.Obsidian else SenseiColors.Titanium,
                                 fontSize = 10.sp,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,

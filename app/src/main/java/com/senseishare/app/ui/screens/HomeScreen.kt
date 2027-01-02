@@ -102,9 +102,8 @@ fun HomeScreen(
     )
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Calm matte obsidian stage with single soft radial top glow
+        // Soft radial top glow over the shared obsidian snow backdrop
         Canvas(modifier = Modifier.fillMaxSize()) {
-            drawRect(color = SenseiColors.Obsidian)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
