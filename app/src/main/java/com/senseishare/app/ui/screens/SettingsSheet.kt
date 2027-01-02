@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.senseishare.app.BuildConfig
 import com.senseishare.app.model.AppSettings
+import com.senseishare.app.model.SnowMode
 import com.senseishare.app.network.WormholeHealthResult
 import com.senseishare.app.theme.SenseiColors
 import com.senseishare.app.ui.components.LegalTab
@@ -83,6 +84,9 @@ fun SettingsSheet(
         var testStatus by remember(visible) { mutableStateOf<Pair<Boolean, String>?>(null) }
         var autoAccept by remember(settings.autoAcceptSameWifi, visible) { mutableStateOf(settings.autoAcceptSameWifi) }
         var haptics by remember(settings.hapticFeedback, visible) { mutableStateOf(settings.hapticFeedback) }
+        var appLock by remember(settings.appLockEnabled, visible) { mutableStateOf(settings.appLockEnabled) }
+        var snowMode by remember(settings.snowMode, visible) { mutableStateOf(settings.snowMode) }
+        var motionBlur by remember(settings.motionBlurEnabled, visible) { mutableStateOf(settings.motionBlurEnabled) }
 
         Box(
             modifier = Modifier
@@ -269,6 +273,113 @@ fun SettingsSheet(
                     checked = haptics,
                     onCheckedChange = { haptics = it }
                 )
+
+                ToggleRow(
+                    title = "App Lock (Biometric / PIN)",
+                    subtitle = "Optional fingerprint, face, or device PIN lock on open",
+                    checked = appLock,
+                    onCheckedChange = { appLock = it }
+                )
+
+                ToggleRow(
+                    title = "Motion Blur transitions",
+                    subtitle = "Smooth directional blur when switching tabs (Android 12+)",
+                    checked = motionBlur,
+                    onCheckedChange = { motionBlur = it }
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "SNOW PARTICLES",
+                        color = SenseiColors.Pewter,
+                        fontSize = 9.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 1.4.sp
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SenseiColors.Graphite)
+                            .border(0.8.dp, SenseiColors.Hairline, RoundedCornerShape(12.dp))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        SnowMode.entries.forEach { mode ->
+                            val selected = mode == snowMode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (selected) SenseiColors.Titanium else Color.Transparent)
+                                    .senseiBounceClick(scaleDown = 0.96f) { snowMode = mode },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    color = if (selected) SenseiColors.Obsidian else SenseiColors.Ash,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Blocked Devices List (#32)
+                if (settings.blockedPeerNames.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(SenseiColors.Graphite)
+                            .border(0.9.dp, Color(0x44EF4444), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "BLOCKED DEVICES (${settings.blockedPeerNames.size})",
+                            color = Color(0xFFFCA5A5),
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.4.sp
+                        )
+                        settings.blockedPeerNames.sorted().forEach { peer ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = peer,
+                                    color = SenseiColors.Titanium,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFF1F1F28))
+                                        .border(0.75.dp, SenseiColors.HairlineBright, RoundedCornerShape(8.dp))
+                                        .senseiBounceClick {
+                                            onSave(settings.copy(blockedPeerNames = settings.blockedPeerNames - peer))
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "UNBLOCK",
+                                        color = SenseiColors.Silver,
+                                        fontSize = 9.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Box(
                     modifier = Modifier
@@ -537,7 +648,10 @@ fun SettingsSheet(
                                         deviceName = deviceName.trim().ifEmpty { settings.deviceName },
                                         autoAcceptSameWifi = autoAccept,
                                         hapticFeedback = haptics,
-                                        wormholeServerUrl = wormholeUrl.trim().trimEnd('/')
+                                        wormholeServerUrl = wormholeUrl.trim().trimEnd('/'),
+                                        appLockEnabled = appLock,
+                                        snowMode = snowMode,
+                                        motionBlurEnabled = motionBlur
                                     )
                                 )
                                 onDismiss()

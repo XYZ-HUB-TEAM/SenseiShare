@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -44,10 +45,13 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiTethering
@@ -55,6 +59,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,7 +75,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -78,6 +87,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.senseishare.app.R
 import com.senseishare.app.data.FormatUtils
 import com.senseishare.app.model.HotspotCredentials
@@ -107,10 +117,13 @@ fun SendScreen(
     hotspotError: Boolean = false,
     wormholeServerUrl: String = "",
     wormholeState: WormholeSessionState = WormholeSessionState.Idle,
+    trustedPeerNames: Set<String> = emptySet(),
     onPickFiles: () -> Unit,
     onPickMedia: () -> Unit,
     onPickApps: () -> Unit = {},
     onRemoveFile: (SharedFileItem) -> Unit,
+    onReorderFile: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
+    onPreviewFile: (SharedFileItem) -> Unit = {},
     onClearQueue: () -> Unit,
     onSelectMode: (ShareMode) -> Unit,
     onSaveWormholeServer: (String) -> Unit = {},
@@ -123,6 +136,7 @@ fun SendScreen(
     onRunWormholeBackground: () -> Unit = {},
     onOpenWifiSettings: () -> Unit = {},
     onSendToPeer: (NearbyPeer) -> Unit,
+    onToggleTrustedPeer: (String) -> Unit = {},
     onShowToast: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -447,15 +461,90 @@ fun SendScreen(
                         )
                     }
 
-                    files.take(5).forEach { item ->
+                    if (files.size > 1) {
+                        Text(
+                            text = "Drag handle to reorder • Tap any file to preview",
+                            color = SenseiColors.Smoke,
+                            fontSize = 10.sp
+                        )
+                    }
+
+                    val haptics = LocalHapticFeedback.current
+                    val density = LocalDensity.current
+                    val rowStepPx = remember(density) { with(density) { 68.dp.toPx() } }
+                    var draggingUri by remember { mutableStateOf<String?>(null) }
+                    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+
+                    files.take(12).forEachIndexed { idx, item ->
+                        val isDragging = draggingUri == item.uriString
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .zIndex(if (isDragging) 4f else 0f)
+                                .graphicsLayer {
+                                    translationY = if (isDragging) dragOffsetY else 0f
+                                    scaleX = if (isDragging) 1.02f else 1f
+                                    scaleY = if (isDragging) 1.02f else 1f
+                                }
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(SenseiColors.Graphite)
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .background(if (isDragging) Color(0xFF23232E) else SenseiColors.Graphite)
+                                .border(
+                                    width = if (isDragging) 1.dp else 0.dp,
+                                    color = if (isDragging) SenseiColors.HairlineBright else Color.Transparent,
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .senseiBounceClick(scaleDown = 0.99f) { onPreviewFile(item) }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (files.size > 1) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .pointerInput(item.uriString, files.size) {
+                                            detectDragGestures(
+                                                onDragStart = {
+                                                    draggingUri = item.uriString
+                                                    dragOffsetY = 0f
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                },
+                                                onDragEnd = {
+                                                    draggingUri = null
+                                                    dragOffsetY = 0f
+                                                },
+                                                onDragCancel = {
+                                                    draggingUri = null
+                                                    dragOffsetY = 0f
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    dragOffsetY += dragAmount.y
+                                                    val curIdx = files.indexOfFirst { it.uriString == item.uriString }
+                                                    if (curIdx >= 0) {
+                                                        if (dragOffsetY > rowStepPx * 0.65f && curIdx < files.lastIndex) {
+                                                            onReorderFile(curIdx, curIdx + 1)
+                                                            dragOffsetY -= rowStepPx
+                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        } else if (dragOffsetY < -rowStepPx * 0.65f && curIdx > 0) {
+                                                            onReorderFile(curIdx, curIdx - 1)
+                                                            dragOffsetY += rowStepPx
+                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DragIndicator,
+                                        contentDescription = "Reorder",
+                                        tint = if (isDragging) SenseiColors.Titanium else SenseiColors.Pewter,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(40.dp)
@@ -488,7 +577,7 @@ fun SendScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = FormatUtils.formatBytes(item.sizeBytes),
+                                    text = "#${idx + 1}  •  ${FormatUtils.formatBytes(item.sizeBytes)}",
                                     color = SenseiColors.Pewter,
                                     fontSize = 11.sp
                                 )
@@ -511,9 +600,9 @@ fun SendScreen(
                         }
                     }
 
-                    if (files.size > 5) {
+                    if (files.size > 12) {
                         Text(
-                            text = "+${files.size - 5} more files in queue",
+                            text = "+${files.size - 12} more files in queue",
                             color = SenseiColors.Pewter,
                             fontSize = 11.sp,
                             modifier = Modifier.padding(start = 4.dp)
@@ -1054,40 +1143,77 @@ fun SendScreen(
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(peers, key = { it.id }) { peer ->
-                        Column(
+                    val sortedPeers = peers.sortedByDescending { p ->
+                        trustedPeerNames.any { it.equals(p.name, ignoreCase = true) }
+                    }
+                    items(sortedPeers, key = { it.id }) { peer ->
+                        val isTrusted = trustedPeerNames.any { it.equals(peer.name, ignoreCase = true) }
+                        Box(
                             modifier = Modifier
-                                .width(116.dp)
+                                .width(120.dp)
                                 .clip(RoundedCornerShape(20.dp))
                                 .background(SenseiColors.Graphite)
-                                .border(1.dp, SenseiColors.HairlineBright, RoundedCornerShape(20.dp))
+                                .border(
+                                    1.dp,
+                                    if (isTrusted) SenseiColors.StatusReady.copy(alpha = 0.50f) else SenseiColors.HairlineBright,
+                                    RoundedCornerShape(20.dp)
+                                )
                                 .senseiBounceClick { onSendToPeer(peer) }
-                                .padding(14.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .padding(12.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .align(Alignment.TopEnd)
+                                    .size(22.dp)
                                     .clip(CircleShape)
-                                    .background(SenseiColors.Titanium),
+                                    .background(if (isTrusted) SenseiColors.StatusReady.copy(alpha = 0.16f) else Color(0xFF21212B))
+                                    .senseiBounceClick { onToggleTrustedPeer(peer.name) },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = peer.name.take(1).uppercase(),
-                                    color = SenseiColors.Obsidian,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold
+                                Icon(
+                                    imageVector = if (isTrusted) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                    contentDescription = "Trust device",
+                                    tint = if (isTrusted) SenseiColors.StatusReady else SenseiColors.Ash,
+                                    modifier = Modifier.size(13.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = peer.name,
-                                color = SenseiColors.Titanium,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(SenseiColors.Titanium),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = peer.name.take(1).uppercase(),
+                                        color = SenseiColors.Obsidian,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = peer.name,
+                                    color = SenseiColors.Titanium,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (isTrusted) {
+                                    Text(
+                                        text = "TRUSTED",
+                                        color = SenseiColors.StatusReady,
+                                        fontSize = 8.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                         }
                     }
                 }

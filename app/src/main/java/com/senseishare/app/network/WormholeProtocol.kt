@@ -115,7 +115,7 @@ object WormholeProtocol {
     /**
      * Parses:
      * - Plain 6-digit code (`482910` or `482 910`) — uses custom [defaultServerUrl] if set, else Zero-Setup Instant
-     * - Instant browser link (`https://xyz-hub-team.github.io/SenseiShare/#482910`)
+     * - Instant browser link (`https://senseiryuu.github.io/SenseiShare/#482910`)
      * - Custom Worker link (`https://sensei-wormhole.example.workers.dev/482910`)
      * - JSON Sensei Share QR payload containing `wormholeCode` (and optional `wormholeServer`)
      */

@@ -1,6 +1,8 @@
 package com.senseishare.app.network
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.PowerManager
 import com.senseishare.app.data.FormatUtils
 import com.senseishare.app.model.AppSettings
@@ -118,6 +120,10 @@ class WormholeShareManager(
     private val pendingLocalCandidates = mutableListOf<IceCandidate>()
     private var acceptDecision: CompletableDeferred<Boolean>? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private val networkReconnecting = AtomicBoolean(false)
+    @Volatile
+    private var lastNetworkHandle: Long = -1L
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     init {
         scope.launch {
@@ -183,13 +189,88 @@ class WormholeShareManager(
             }
         } catch (_: Exception) {
         }
+        registerNetworkWatcher()
     }
 
     private fun releaseLocks() {
+        unregisterNetworkWatcher()
+        networkReconnecting.set(false)
         try {
             if (wakeLock?.isHeld == true) wakeLock?.release()
         } catch (_: Exception) {
         }
+    }
+
+    private fun registerNetworkWatcher() {
+        if (networkCallback != null) return
+        val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        lastNetworkHandle = try { cm.activeNetwork?.networkHandle ?: -1L } catch (_: Exception) { -1L }
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val handle = try { network.networkHandle } catch (_: Exception) { -1L }
+                val switched = lastNetworkHandle != -1L && handle != -1L && handle != lastNetworkHandle
+                val wasLost = networkReconnecting.get()
+                lastNetworkHandle = handle
+                if ((switched || wasLost) && !cancelled.get()) {
+                    val active = _activeTransfer.value
+                    if (active != null && active.status == TransferStatus.ACTIVE) {
+                        networkReconnecting.set(true)
+                        _activeTransfer.value = active.copy(
+                            statusNote = "Network changed — reconnecting P2P…"
+                        )
+                        try {
+                            peerConnection?.restartIce()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                val active = _activeTransfer.value
+                if (!cancelled.get() && active != null && active.status == TransferStatus.ACTIVE) {
+                    networkReconnecting.set(true)
+                    _activeTransfer.value = active.copy(
+                        statusNote = "Network hiccup — waiting to reconnect…"
+                    )
+                }
+            }
+        }
+        try {
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unregisterNetworkWatcher() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        try {
+            val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {
+        }
+    }
+
+    private suspend fun waitForChannelRecovery(dc: DataChannel, maxWaitMs: Long = 15_000L): Boolean {
+        if (dc.state() == DataChannel.State.OPEN && !networkReconnecting.get()) return true
+        val start = System.currentTimeMillis()
+        while (System.currentTimeMillis() - start < maxWaitMs && !cancelled.get()) {
+            val cur = _activeTransfer.value
+            if (cur != null && cur.status == TransferStatus.ACTIVE) {
+                val remaining = ((maxWaitMs - (System.currentTimeMillis() - start)) / 1000L).coerceAtLeast(1L)
+                _activeTransfer.value = cur.copy(
+                    speedBytesPerSec = 0L,
+                    statusNote = "Network hiccup — reconnecting (${remaining}s)…"
+                )
+            }
+            if (dc.state() == DataChannel.State.OPEN && !networkReconnecting.get()) {
+                return true
+            }
+            delay(250L)
+        }
+        return dc.state() == DataChannel.State.OPEN
     }
 
     private fun toWebRtcIceServers(configs: List<IceServerConfig>): List<PeerConnection.IceServer> {
@@ -356,8 +437,28 @@ class WormholeShareManager(
         override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
             when (state) {
                 PeerConnection.IceConnectionState.CHECKING -> onStateText?.invoke("Connecting P2P tunnel…")
+                PeerConnection.IceConnectionState.DISCONNECTED -> {
+                    val active = _activeTransfer.value
+                    if (!cancelled.get() && active != null && active.status == TransferStatus.ACTIVE) {
+                        networkReconnecting.set(true)
+                        _activeTransfer.value = active.copy(
+                            speedBytesPerSec = 0L,
+                            statusNote = "Signal hiccup — auto-reconnecting…"
+                        )
+                    }
+                }
                 PeerConnection.IceConnectionState.CONNECTED,
-                PeerConnection.IceConnectionState.COMPLETED -> onStateText?.invoke("Encrypted P2P tunnel open")
+                PeerConnection.IceConnectionState.COMPLETED -> {
+                    if (networkReconnecting.getAndSet(false)) {
+                        val active = _activeTransfer.value
+                        if (active != null && active.status == TransferStatus.ACTIVE) {
+                            _activeTransfer.value = active.copy(
+                                statusNote = "Connection restored — resuming transfer"
+                            )
+                        }
+                    }
+                    onStateText?.invoke("Encrypted P2P tunnel open")
+                }
                 PeerConnection.IceConnectionState.FAILED -> onConnectionFailed?.invoke()
                 else -> {}
             }
@@ -659,13 +760,19 @@ class WormholeShareManager(
                     BufferedInputStream(raw, 256 * 1024).use { bis ->
                         while (true) {
                             if (cancelled.get()) throw CancellationException("Cancelled")
-                            if (dc.state() != DataChannel.State.OPEN) {
-                                throw IllegalStateException("Peer disconnected mid-transfer")
+                            if (dc.state() != DataChannel.State.OPEN || networkReconnecting.get()) {
+                                val recovered = waitForChannelRecovery(dc)
+                                if (!recovered) {
+                                    throw IllegalStateException("Connection lost after network switch — please resend")
+                                }
                             }
                             // Flow control: pause briefly when SCTP send buffer hits 4 MB
                             while (dc.bufferedAmount() > WormholeProtocol.MAX_BUFFERED_BYTES && !cancelled.get()) {
                                 if (dc.state() != DataChannel.State.OPEN) {
-                                    throw IllegalStateException("Peer disconnected mid-transfer")
+                                    val recovered = waitForChannelRecovery(dc)
+                                    if (!recovered) {
+                                        throw IllegalStateException("Connection lost after network switch — please resend")
+                                    }
                                 }
                                 delay(12L)
                             }
@@ -973,14 +1080,26 @@ class WormholeShareManager(
                                 senderName = ctrl.senderName
                                 totalFiles = ctrl.files.size.coerceAtLeast(1)
                                 totalBytes = ctrl.totalBytes
-                                _incomingRequest.value = IncomingTransferRequest(
-                                    requestId = UUID.randomUUID().toString(),
-                                    senderName = senderName,
-                                    senderIp = "Wormhole P2P",
-                                    files = ctrl.files,
-                                    totalBytes = totalBytes
-                                )
-                                accepted = decisionDeferred.await()
+                                val curSettings = settingsProvider()
+                                val isBlocked = curSettings.blockedPeerNames.any { it.equals(senderName, ignoreCase = true) }
+                                val isTrusted = curSettings.trustedPeerNames.any { it.equals(senderName, ignoreCase = true) }
+                                accepted = when {
+                                    isBlocked -> false
+                                    isTrusted -> {
+                                        _statusBanner.value = "Auto-accepted from trusted device $senderName"
+                                        true
+                                    }
+                                    else -> {
+                                        _incomingRequest.value = IncomingTransferRequest(
+                                            requestId = UUID.randomUUID().toString(),
+                                            senderName = senderName,
+                                            senderIp = "Wormhole P2P",
+                                            files = ctrl.files,
+                                            totalBytes = totalBytes
+                                        )
+                                        decisionDeferred.await()
+                                    }
+                                }
                                 if (!accepted || cancelled.get()) {
                                     sendControl(dc, WormholeProtocol.encodeDecline())
                                     _activeTransfer.value = _activeTransfer.value?.copy(

@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -131,8 +132,13 @@ private fun modeLabel(mode: ShareMode): String = when (mode) {
 fun HistoryScreen(
     records: List<TransferHistoryRecord>,
     onOpenRecord: (TransferHistoryRecord) -> Unit,
+    onPreviewRecord: (TransferHistoryRecord) -> Unit = onOpenRecord,
     onResendRecord: (TransferHistoryRecord) -> Unit,
     onDeleteRecord: (TransferHistoryRecord) -> Unit,
+    onBatchResend: (List<TransferHistoryRecord>) -> Unit = {},
+    onBatchShare: (List<TransferHistoryRecord>) -> Unit = {},
+    onBatchDelete: (List<TransferHistoryRecord>) -> Unit = {},
+    onExportCsv: (List<TransferHistoryRecord>) -> Unit = {},
     onClearHistory: () -> Unit,
     onSendClick: () -> Unit,
     onReceiveClick: () -> Unit
@@ -141,6 +147,8 @@ fun HistoryScreen(
     var searchQuery by remember { mutableStateOf("") }
     var expandedId by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
+    var selectMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val totalSent = remember(records) {
         records.count { it.direction == TransferDirection.SENT && it.status == TransferStatus.COMPLETED }
@@ -195,7 +203,7 @@ fun HistoryScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 18.dp, bottom = 114.dp, start = 20.dp, end = 20.dp),
+            contentPadding = PaddingValues(top = 18.dp, bottom = if (selectMode) 174.dp else 114.dp, start = 20.dp, end = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 1. Clean Header
@@ -217,37 +225,102 @@ fun HistoryScreen(
                             letterSpacing = (-0.4).sp
                         )
                         Text(
-                            text = if (records.isEmpty()) "No activity yet"
-                            else "${records.size} transfer${if (records.size == 1) "" else "s"} logged",
+                            text = when {
+                                selectMode -> "${selectedIds.size} selected"
+                                records.isEmpty() -> "No activity yet"
+                                else -> "${records.size} transfer${if (records.size == 1) "" else "s"} logged"
+                            },
                             fontFamily = SenseiFontFamily,
-                            color = SenseiColors.Pewter,
+                            color = if (selectMode) SenseiColors.StatusReady else SenseiColors.Pewter,
                             fontSize = 12.sp
                         )
                     }
                     if (records.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Color(0xFF151519))
-                                .border(0.8.dp, Color(0x1EFFFFFF), RoundedCornerShape(50))
-                                .senseiBounceClick { confirmClear = true }
-                                .padding(horizontal = 13.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Clear history",
-                                tint = SenseiColors.Ash,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "Clear",
-                                fontFamily = SenseiFontFamily,
-                                color = SenseiColors.Silver,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (selectMode) SenseiColors.Titanium else Color(0xFF151519))
+                                    .border(0.8.dp, Color(0x1EFFFFFF), RoundedCornerShape(50))
+                                    .senseiBounceClick {
+                                        if (selectMode) {
+                                            selectMode = false
+                                            selectedIds = emptySet()
+                                        } else {
+                                            selectMode = true
+                                            expandedId = null
+                                        }
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (selectMode) "Done" else "Select",
+                                    fontFamily = SenseiFontFamily,
+                                    color = if (selectMode) SenseiColors.Obsidian else SenseiColors.Silver,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            if (!selectMode) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color(0xFF151519))
+                                        .border(0.8.dp, Color(0x1EFFFFFF), RoundedCornerShape(50))
+                                        .senseiBounceClick { onExportCsv(filtered) }
+                                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "CSV",
+                                        fontFamily = SenseiFontFamily,
+                                        color = SenseiColors.Silver,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color(0xFF151519))
+                                        .border(0.8.dp, Color(0x1EFFFFFF), RoundedCornerShape(50))
+                                        .senseiBounceClick { confirmClear = true }
+                                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Clear history",
+                                        tint = SenseiColors.Ash,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color(0xFF151519))
+                                        .border(0.8.dp, Color(0x1EFFFFFF), RoundedCornerShape(50))
+                                        .senseiBounceClick {
+                                            selectedIds = if (selectedIds.size == filtered.size && filtered.isNotEmpty()) {
+                                                emptySet()
+                                            } else {
+                                                filtered.map { it.id }.toSet()
+                                            }
+                                        }
+                                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (selectedIds.size == filtered.size && filtered.isNotEmpty()) "None" else "All",
+                                        fontFamily = SenseiFontFamily,
+                                        color = SenseiColors.Silver,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -623,13 +696,21 @@ fun HistoryScreen(
 
                     itemsIndexed(bucketItems, key = { _, r -> r.id }) { idx, rec ->
                         val isExpanded = expandedId == rec.id
+                        val isSelected = rec.id in selectedIds
                         HistoryItemCard(
                             rec = rec,
-                            expanded = isExpanded,
+                            expanded = !selectMode && isExpanded,
+                            selectMode = selectMode,
+                            selected = isSelected,
                             delayMs = (idx * 30).coerceAtMost(210),
                             onToggleExpand = {
-                                expandedId = if (isExpanded) null else rec.id
+                                if (selectMode) {
+                                    selectedIds = if (isSelected) selectedIds - rec.id else selectedIds + rec.id
+                                } else {
+                                    expandedId = if (isExpanded) null else rec.id
+                                }
                             },
+                            onPreview = { onPreviewRecord(rec) },
                             onOpen = { onOpenRecord(rec) },
                             onResend = { onResendRecord(rec) },
                             onDelete = {
@@ -638,6 +719,94 @@ fun HistoryScreen(
                             }
                         )
                     }
+                }
+            }
+        }
+
+        // Batch Multi-Select Action Bar floating above the bottom dock
+        AnimatedVisibility(
+            visible = selectMode && selectedIds.isNotEmpty(),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(140)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(start = 20.dp, end = 20.dp, bottom = 92.dp)
+        ) {
+            val selectedItems = records.filter { it.id in selectedIds }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xF5181820))
+                    .border(1.dp, SenseiColors.HairlineBright, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SenseiColors.Titanium)
+                        .senseiBounceClick {
+                            onBatchResend(selectedItems)
+                            selectMode = false
+                            selectedIds = emptySet()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "RESEND (${selectedItems.size})",
+                        color = SenseiColors.Obsidian,
+                        fontSize = 10.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF23232E))
+                        .border(0.8.dp, SenseiColors.HairlineBright, RoundedCornerShape(12.dp))
+                        .senseiBounceClick {
+                            onBatchShare(selectedItems)
+                            selectMode = false
+                            selectedIds = emptySet()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "SHARE",
+                        color = SenseiColors.Titanium,
+                        fontSize = 10.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0x28EF4444))
+                        .border(0.8.dp, Color(0x55EF4444), RoundedCornerShape(12.dp))
+                        .senseiBounceClick {
+                            onBatchDelete(selectedItems)
+                            selectMode = false
+                            selectedIds = emptySet()
+                        }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "DEL",
+                        color = Color(0xFFFCA5A5),
+                        fontSize = 10.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -765,8 +934,11 @@ private fun SummaryStat(dotColor: Color, label: String, value: String) {
 private fun HistoryItemCard(
     rec: TransferHistoryRecord,
     expanded: Boolean,
+    selectMode: Boolean = false,
+    selected: Boolean = false,
     delayMs: Int,
     onToggleExpand: () -> Unit,
+    onPreview: () -> Unit = {},
     onOpen: () -> Unit,
     onResend: () -> Unit,
     onDelete: () -> Unit
@@ -783,16 +955,44 @@ private fun HistoryItemCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xFF101015))
+            .background(if (selected) Color(0xFF171E1B) else Color(0xFF101015))
             .border(
-                0.8.dp,
-                if (expanded) Color(0x32FFFFFF) else Color(0x18FFFFFF),
+                if (selected) 1.dp else 0.8.dp,
+                when {
+                    selected -> SenseiColors.StatusReady.copy(alpha = 0.65f)
+                    expanded -> Color(0x32FFFFFF)
+                    else -> Color(0x18FFFFFF)
+                },
                 RoundedCornerShape(20.dp)
             )
             .senseiBounceClick(scaleDown = 0.985f) { onToggleExpand() }
             .padding(horizontal = 13.dp, vertical = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (selectMode) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) SenseiColors.StatusReady else Color(0xFF1D1D26))
+                        .border(
+                            1.2.dp,
+                            if (selected) SenseiColors.StatusReady else Color(0x40FFFFFF),
+                            CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (selected) {
+                        Text(
+                            text = "✓",
+                            color = SenseiColors.Obsidian,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+            }
             // Smart file-type icon tile with direction corner pill
             Box(modifier = Modifier.size(44.dp)) {
                 Box(
@@ -922,16 +1122,16 @@ private fun HistoryItemCard(
                 if (hasUri) {
                     ActionPill(
                         icon = Icons.Rounded.OpenInNew,
-                        label = "Open",
+                        label = "Preview",
                         primary = true,
                         modifier = Modifier.weight(1f),
-                        onClick = onOpen
+                        onClick = onPreview
                     )
                     ActionPill(
                         icon = Icons.Rounded.Send,
-                        label = "Send again",
+                        label = "Send",
                         primary = false,
-                        modifier = Modifier.weight(1.1f),
+                        modifier = Modifier.weight(0.9f),
                         onClick = onResend
                     )
                 }
@@ -939,7 +1139,7 @@ private fun HistoryItemCard(
                     icon = Icons.Rounded.DeleteOutline,
                     label = "Remove",
                     primary = false,
-                    modifier = if (hasUri) Modifier.width(96.dp) else Modifier.weight(1f),
+                    modifier = if (hasUri) Modifier.width(92.dp) else Modifier.weight(1f),
                     onClick = onDelete
                 )
             }

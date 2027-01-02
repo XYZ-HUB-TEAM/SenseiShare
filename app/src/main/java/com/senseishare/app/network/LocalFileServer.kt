@@ -47,6 +47,7 @@ class LocalFileServer(
     private val scope: CoroutineScope,
     private val deviceNameProvider: () -> String,
     private val autoAcceptProvider: () -> Boolean,
+    private val isBlockedPeer: (String) -> Boolean = { false },
     private val deviceIdProvider: () -> String = { "" },
     private val onTransferProgress: (
         directionSent: Boolean,
@@ -552,24 +553,26 @@ class LocalFileServer(
         val totalBytes = files.sumOf { it.sizeBytes }
         val requestId = UUID.randomUUID().toString().take(12)
 
-        val accepted = if (autoAcceptProvider()) {
-            true
-        } else {
-            val deferred = CompletableDeferred<Boolean>()
-            onIncomingRequest(
-                IncomingTransferRequest(
-                    requestId = requestId,
-                    senderName = senderName,
-                    senderIp = clientIp,
-                    files = files,
-                    totalBytes = totalBytes
-                ),
-                deferred
-            )
-            try {
-                deferred.await()
-            } catch (_: Exception) {
-                false
+        val accepted = when {
+            isBlockedPeer(senderName) -> false
+            autoAcceptProvider() -> true
+            else -> {
+                val deferred = CompletableDeferred<Boolean>()
+                onIncomingRequest(
+                    IncomingTransferRequest(
+                        requestId = requestId,
+                        senderName = senderName,
+                        senderIp = clientIp,
+                        files = files,
+                        totalBytes = totalBytes
+                    ),
+                    deferred
+                )
+                try {
+                    deferred.await()
+                } catch (_: Exception) {
+                    false
+                }
             }
         }
 

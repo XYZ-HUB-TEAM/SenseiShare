@@ -17,13 +17,31 @@ class SenseiStore(context: Context) {
         val defaultName = buildDefaultDeviceName()
         val storedUrl = prefs.getString(KEY_WORMHOLE_URL, null)?.trim().orEmpty()
         val fallbackUrl = com.senseishare.app.BuildConfig.WORMHOLE_SERVER_URL.trim()
+        val snowRaw = prefs.getString(KEY_SNOW_MODE, null)
+        val snowMode = com.senseishare.app.model.SnowMode.entries.firstOrNull { it.name == snowRaw }
+            ?: com.senseishare.app.model.SnowMode.CALM
+        val trusted = prefs.getStringSet(KEY_TRUSTED_PEERS, emptySet())
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+            ?: emptySet()
+        val blocked = prefs.getStringSet(KEY_BLOCKED_PEERS, emptySet())
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+            ?: emptySet()
         return AppSettings(
             deviceName = prefs.getString(KEY_DEVICE_NAME, defaultName)?.takeIf { it.isNotBlank() } ?: defaultName,
             autoAcceptSameWifi = prefs.getBoolean(KEY_AUTO_ACCEPT, false),
             autoFallbackHotspot = prefs.getBoolean(KEY_AUTO_HOTSPOT, true),
             hapticFeedback = prefs.getBoolean(KEY_HAPTICS, true),
             replaySplashOnLaunch = prefs.getBoolean(KEY_REPLAY_SPLASH, true),
-            wormholeServerUrl = storedUrl.ifEmpty { fallbackUrl }
+            wormholeServerUrl = storedUrl.ifEmpty { fallbackUrl },
+            appLockEnabled = prefs.getBoolean(KEY_APP_LOCK, false),
+            snowMode = snowMode,
+            motionBlurEnabled = prefs.getBoolean(KEY_MOTION_BLUR, true),
+            trustedPeerNames = trusted,
+            blockedPeerNames = blocked
         )
     }
 
@@ -35,6 +53,11 @@ class SenseiStore(context: Context) {
             .putBoolean(KEY_HAPTICS, settings.hapticFeedback)
             .putBoolean(KEY_REPLAY_SPLASH, settings.replaySplashOnLaunch)
             .putString(KEY_WORMHOLE_URL, settings.wormholeServerUrl.trim().trimEnd('/'))
+            .putBoolean(KEY_APP_LOCK, settings.appLockEnabled)
+            .putString(KEY_SNOW_MODE, settings.snowMode.name)
+            .putBoolean(KEY_MOTION_BLUR, settings.motionBlurEnabled)
+            .putStringSet(KEY_TRUSTED_PEERS, settings.trustedPeerNames)
+            .putStringSet(KEY_BLOCKED_PEERS, settings.blockedPeerNames)
             .apply()
     }
 
@@ -73,6 +96,12 @@ class SenseiStore(context: Context) {
         prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, ms).apply()
     }
 
+    fun getLastSeenVersionCode(): Int = prefs.getInt(KEY_LAST_SEEN_VERSION_CODE, -1)
+
+    fun setLastSeenVersionCode(versionCode: Int) {
+        prefs.edit().putInt(KEY_LAST_SEEN_VERSION_CODE, versionCode).apply()
+    }
+
     companion object {
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_DEVICE_NAME = "device_name"
@@ -84,6 +113,12 @@ class SenseiStore(context: Context) {
         private const val KEY_HISTORY = "history_json"
         private const val KEY_SKIPPED_UPDATE_TAG = "skipped_update_tag"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
+        private const val KEY_LAST_SEEN_VERSION_CODE = "last_seen_version_code"
+        private const val KEY_APP_LOCK = "app_lock_enabled"
+        private const val KEY_SNOW_MODE = "snow_mode"
+        private const val KEY_MOTION_BLUR = "motion_blur_enabled"
+        private const val KEY_TRUSTED_PEERS = "trusted_peer_names"
+        private const val KEY_BLOCKED_PEERS = "blocked_peer_names"
 
         fun buildDefaultDeviceName(): String {
             val model = Build.MODEL?.trim().orEmpty()

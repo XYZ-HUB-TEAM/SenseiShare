@@ -1,0 +1,49 @@
+{
+  "tagName": "v2.0.0",
+  "versionName": "2.0.0",
+  "versionCode": 17,
+  "title": "Sensei Share v2.0.0",
+  "publishedDate": "2027-01-02",
+  "apkUrl": "https://github.com/SenseiRyuu/SenseiShare/releases/download/v2.0.0/SenseiShare-v2.0.0.apk",
+  "expectedSizeBytes": 32983779,
+  "releasePageUrl": "https://github.com/SenseiRyuu/SenseiShare/releases/tag/v2.0.0",
+  "changelog": [
+    {
+      "heading": "New in v2.0.0",
+      "items": [
+        {
+          "title": "Drag-to-Reorder Send Queue",
+          "detail": "Reorder queued files with haptic feedback before sending."
+        },
+        {
+          "title": "Optional App Lock",
+          "detail": "Lock with Fingerprint, Face, or device PIN from Settings (off by default)."
+        },
+        {
+          "title": "Trusted & Blocked Devices",
+          "detail": "Star peers for auto-accept or block unwanted senders."
+        },
+        {
+          "title": "Quick File Preview & APK Safety Inspector",
+          "detail": "Preview images, text, videos, and inspect APK permissions & signatures."
+        },
+        {
+          "title": "Floating Transfer Bubble",
+          "detail": "Minimize transfers to a live compact pill above the dock."
+        },
+        {
+          "title": "Batch History & CSV Export",
+          "detail": "Multi-select Resend, Share, Delete, and export history as CSV."
+        },
+        {
+          "title": "Snow & Motion Blur Controls",
+          "detail": "Switch Snow (Off / Calm / Heavy) and toggle Motion Blur in Settings."
+        },
+        {
+          "title": "Auto-Reconnect & Updater Fallback",
+          "detail": "Graceful Wormhole network hiccup recovery and GitHub Pages version.json backup."
+        }
+      ]
+    }
+  ]
+}

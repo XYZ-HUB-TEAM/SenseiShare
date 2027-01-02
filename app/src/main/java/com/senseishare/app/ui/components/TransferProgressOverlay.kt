@@ -87,7 +87,8 @@ fun TransferProgressOverlay(
     onOpenFile: (TransferHistoryRecord) -> Unit = {},
     onViewHistory: () -> Unit = {},
     backgroundAllowed: Boolean = false,
-    onRunInBackground: (() -> Unit)? = null
+    onRunInBackground: (() -> Unit)? = null,
+    onMinimize: (() -> Unit)? = null
 ) {
     val haptics = LocalHapticFeedback.current
 
@@ -133,41 +134,65 @@ fun TransferProgressOverlay(
                     .padding(horizontal = 22.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Header pill
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(SenseiColors.Graphite)
-                        .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(50))
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    val label = when {
-                        state.status == TransferStatus.CONNECTING && isWormhole -> "WORMHOLE  •  ${state.peerName.uppercase()}"
-                        state.status == TransferStatus.CONNECTING -> "CONNECTING TO ${state.peerName.uppercase()}"
-                        state.status == TransferStatus.COMPLETED && isWormhole -> "WORMHOLE TRANSFER COMPLETE"
-                        state.status == TransferStatus.COMPLETED -> "TRANSFER COMPLETE"
-                        state.status == TransferStatus.FAILED && isWormhole -> "WORMHOLE FAILED"
-                        state.status == TransferStatus.FAILED -> "CONNECTION / TRANSFER FAILED"
-                        state.status == TransferStatus.CANCELLED -> "TRANSFER CANCELLED"
-                        state.direction == TransferDirection.SENT && isWormhole -> "WORMHOLE  •  SENDING P2P"
-                        isWormhole -> "WORMHOLE  •  RECEIVING P2P"
-                        state.direction == TransferDirection.SENT -> "SENDING TO ${state.peerName.uppercase()}"
-                        else -> "RECEIVING FROM ${state.peerName.uppercase()}"
+                // Header pill + optional Minimize-to-Bubble chip
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .clip(RoundedCornerShape(50))
+                            .background(SenseiColors.Graphite)
+                            .border(1.dp, SenseiColors.Hairline, RoundedCornerShape(50))
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        val label = when {
+                            state.status == TransferStatus.CONNECTING && isWormhole -> "WORMHOLE  •  ${state.peerName.uppercase()}"
+                            state.status == TransferStatus.CONNECTING -> "CONNECTING TO ${state.peerName.uppercase()}"
+                            state.status == TransferStatus.COMPLETED && isWormhole -> "WORMHOLE COMPLETE"
+                            state.status == TransferStatus.COMPLETED -> "TRANSFER COMPLETE"
+                            state.status == TransferStatus.FAILED && isWormhole -> "WORMHOLE FAILED"
+                            state.status == TransferStatus.FAILED -> "TRANSFER FAILED"
+                            state.status == TransferStatus.CANCELLED -> "TRANSFER CANCELLED"
+                            state.direction == TransferDirection.SENT && isWormhole -> "WORMHOLE  •  SENDING P2P"
+                            isWormhole -> "WORMHOLE  •  RECEIVING P2P"
+                            state.direction == TransferDirection.SENT -> "SENDING TO ${state.peerName.uppercase()}"
+                            else -> "RECEIVING FROM ${state.peerName.uppercase()}"
+                        }
+                        Text(
+                            text = label,
+                            color = when (state.status) {
+                                TransferStatus.COMPLETED -> SenseiColors.StatusReady
+                                TransferStatus.FAILED -> SenseiColors.StatusError
+                                else -> SenseiColors.Silver
+                            },
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.4.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Text(
-                        text = label,
-                        color = when (state.status) {
-                            TransferStatus.COMPLETED -> SenseiColors.StatusReady
-                            TransferStatus.FAILED -> SenseiColors.StatusError
-                            else -> SenseiColors.Silver
-                        },
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 1.6.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+
+                    if (!isDone && onMinimize != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .clip(RoundedCornerShape(50))
+                                .background(SenseiColors.Charcoal)
+                                .border(0.8.dp, SenseiColors.HairlineBright, RoundedCornerShape(50))
+                                .senseiBounceClick { onMinimize() }
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "HIDE",
+                                color = SenseiColors.Titanium,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(if (showCompletedFiles) 16.dp else 22.dp))

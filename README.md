@@ -7,8 +7,8 @@
 **Obsidian-minimalist, zero-cloud Android file sharing — offline over Wi-Fi / Hotspot, or anywhere in the world over encrypted P2P Wormhole.**
 
 <p>
-  <a href="https://github.com/XYZ-HUB-TEAM/SenseiShare/releases/tag/v1.0.15">
-    <img src="https://img.shields.io/badge/Release-v1.0.15-10B981?style=for-the-badge&logo=github&logoColor=white&labelColor=0F0F14" alt="Release v1.0.15" />
+  <a href="https://github.com/SenseiRyuu/SenseiShare/releases/tag/v2.0.0">
+    <img src="https://img.shields.io/badge/Release-v2.0.0-10B981?style=for-the-badge&logo=github&logoColor=white&labelColor=0F0F14" alt="Release v2.0.0" />
   </a>
   <img src="https://img.shields.io/badge/Android-8.0%20--%2015-E4E4E7?style=for-the-badge&logo=android&logoColor=10B981&labelColor=0F0F14" alt="Android 8.0 to 15" />
   <img src="https://img.shields.io/badge/Kotlin-2.0.21-A1A1AA?style=for-the-badge&logo=kotlin&logoColor=white&labelColor=0F0F14" alt="Kotlin 2.0.21" />
@@ -17,11 +17,11 @@
 </p>
 
 <p>
-  <a href="https://github.com/XYZ-HUB-TEAM/SenseiShare/raw/main/releases/SenseiShare-v1.0.15.apk"><strong>⬇ Download APK (v1.0.15)</strong></a>
+  <a href="https://github.com/SenseiRyuu/SenseiShare/releases/download/v2.0.0/SenseiShare-v2.0.0.apk"><strong>⬇ Download APK (v2.0.0)</strong></a>
   &nbsp;•&nbsp;
-  <a href="https://xyz-hub-team.github.io/SenseiShare/"><strong>🌐 Open Web Receiver</strong></a>
+  <a href="https://senseiryuu.github.io/SenseiShare/"><strong>🌐 Open Web Receiver</strong></a>
   &nbsp;•&nbsp;
-  <a href="https://github.com/XYZ-HUB-TEAM/SenseiShare/releases"><strong>📦 All Releases</strong></a>
+  <a href="https://github.com/SenseiRyuu/SenseiShare/releases"><strong>📦 All Releases</strong></a>
   &nbsp;•&nbsp;
   <a href="#-app-preview"><strong>📸 Previews</strong></a>
   &nbsp;•&nbsp;
@@ -60,7 +60,7 @@ Sensei Share combines **three real transfer engines** behind one smooth inner-tr
 | :--- | :--- | :---: | :---: | :---: |
 | **📶 Wi-Fi LAN** | Phones on the same Wi-Fi router | **No** | Local LAN HTTP + CRC32 | Yes — scan QR or open URL |
 | **📡 Offline Hotspot** | No router, travel, outdoors | **No** | Private Hotspot + CRC32 | Yes — Wi-Fi Join QR + Portal |
-| **🌐 Live P2P Wormhole** | Different networks, cities, or Android → iPhone/PC | **Yes** | **End-to-End WebRTC (DTLS/SCTP)** + **AES-256-GCM signaling** | Yes — [Live Web Receiver](https://xyz-hub-team.github.io/SenseiShare/) |
+| **🌐 Live P2P Wormhole** | Different networks, cities, or Android → iPhone/PC | **Yes** | **End-to-End WebRTC (DTLS/SCTP)** + **AES-256-GCM signaling** | Yes — [Live Web Receiver](https://senseiryuu.github.io/SenseiShare/) |
 
 ---
 
@@ -76,10 +76,10 @@ Sensei Share combines **three real transfer engines** behind one smooth inner-tr
 
 ### 🌀 Zero-Setup Live P2P Wormhole
 - **No Server Setup Required** — Works out of the box with zero configuration or logins.
-- **6-Digit Room Code, QR & Share Link** — Pick files, tap **Open Wormhole**, and share the formatted 6-digit code, branded QR, or browser link (`https://xyz-hub-team.github.io/SenseiShare/#<code>`).
+- **6-Digit Room Code, QR & Share Link** — Pick files, tap **Open Wormhole**, and share the formatted 6-digit code, branded QR, or browser link (`https://senseiryuu.github.io/SenseiShare/#<code>`).
 - **Dual-Broker Encrypted Signaling** — Uses pure-Kotlin MQTT 3.1.1 over TLS WebSockets (`broker.emqx.io:8084/mqtt` + `broker.hivemq.com:8884/mqtt`) simultaneously with **AES-256-GCM** encrypted payloads derived from your 6-digit code and `mid` deduplication.
 - **Direct WebRTC DataChannel** — Waits for ICE gathering completion to pack full SDP candidates and streams files straight device-to-device with zero cloud storage.
-- **Android → iPhone / PC / Mac** — Receivers without the Android app simply open the [Live Web Receiver](https://xyz-hub-team.github.io/SenseiShare/) in any modern browser.
+- **Android → iPhone / PC / Mac** — Receivers without the Android app simply open the [Live Web Receiver](https://senseiryuu.github.io/SenseiShare/) in any modern browser.
 - **Optional Custom Signaling / TURN** — Power users can deploy the included Cloudflare Worker ([`remote-worker/`](remote-worker/README.md)) and paste the URL in **Settings**.
 
 ### 📷 Branded QR Generator & Crash-Safe Lock-On Scanner
@@ -215,7 +215,7 @@ SenseiShare/
 │   ├── index.html                                   # Live zero-backend Wormhole Web Receiver (GitHub Pages)
 │   └── screenshots/                                 # App preview screenshots featured in this README
 ├── remote-worker/                                   # Optional self-hosted Cloudflare Worker + D1 signaling server
-└── releases/                                        # Versioned signed APKs (v1.0.0 – v1.0.15)
+└── releases/                                        # Versioned signed APKs (v1.0.0 – v2.0.0)
 ```
 
 ---
@@ -240,14 +240,15 @@ The release APK is written to `app/build/outputs/apk/release/app-release.apk`.
 
 | Version | Highlights |
 | :---: | :--- |
-| **[`v1.0.15`](https://github.com/XYZ-HUB-TEAM/SenseiShare/releases/tag/v1.0.15)** | Upgraded Aurora Auto-Updater dialog (orbiting crest, shimmer CTA, card changelog) + interactive parallax white snow background reacting to tab switches |
-| **[`v1.0.14`](https://github.com/XYZ-HUB-TEAM/SenseiShare/releases/tag/v1.0.14)** | Zero-backend GitHub Releases Auto Updater with clean changelog dialog + smooth GPU motion blur between tabs & modals |
-| **[`v1.0.13`](https://github.com/XYZ-HUB-TEAM/SenseiShare/releases/tag/v1.0.13)** | Fixed QR scanner crash (main-thread haptics, positive `RadialGradient` guards, lifecycle safety) + real Android `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` flow |
-| **[`v1.0.12`](https://github.com/XYZ-HUB-TEAM/SenseiShare/releases/tag/v1.0.12)** | Completed files preview list, fixed dock tab badge, removed splash Skip, QR scan-lock animation, Wormhole disclaimer + Back guard, Terms & Privacy Policy |
-| **[`v1.0.11`](https://github.com/XYZ-HUB-TEAM/SenseiShare/releases/tag/v1.0.11)** | Fixed Wormhole stuck on `WAIT` by rendering `IncomingRequestSheet` above `TransferProgressOverlay` |
-| **[`v1.0.10`](https://github.com/XYZ-HUB-TEAM/SenseiShare/releases/tag/v1.0.10)** | Dual-broker encrypted signaling (EMQX + HiveMQ), ICE candidate buffering & full SDP embedding |
-| **[`v1.0.9`](https://github.com/XYZ-HUB-TEAM/SenseiShare/releases/tag/v1.0.9)** | Zero-setup Instant Wormhole (MQTT-WSS + AES-256-GCM) + live GitHub Pages Web Receiver |
-| **[`v1.0.8`](https://github.com/XYZ-HUB-TEAM/SenseiShare/releases/tag/v1.0.8)** | Initial Live P2P Wormhole (WebRTC DataChannel + optional Cloudflare Worker) |
+| **[`v2.0.0`](https://github.com/SenseiRyuu/SenseiShare/releases/tag/v2.0.0)** | Drag-to-reorder queue, optional Biometric App Lock, Trusted & Blocked Devices, Quick File Preview + APK Safety Inspector, Floating Transfer Bubble, Batch History & CSV Export, Snow/Blur Settings, Wormhole auto-reconnect & `version.json` updater fallback |
+| **[`v1.0.15`](https://github.com/SenseiRyuu/SenseiShare/releases/tag/v1.0.15)** | Upgraded Aurora Auto-Updater dialog (orbiting crest, shimmer CTA, card changelog) + interactive parallax white snow background reacting to tab switches |
+| **[`v1.0.14`](https://github.com/SenseiRyuu/SenseiShare/releases/tag/v1.0.14)** | Zero-backend GitHub Releases Auto Updater with clean changelog dialog + smooth GPU motion blur between tabs & modals |
+| **[`v1.0.13`](https://github.com/SenseiRyuu/SenseiShare/releases/tag/v1.0.13)** | Fixed QR scanner crash (main-thread haptics, positive `RadialGradient` guards, lifecycle safety) + real Android `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` flow |
+| **[`v1.0.12`](https://github.com/SenseiRyuu/SenseiShare/releases/tag/v1.0.12)** | Completed files preview list, fixed dock tab badge, removed splash Skip, QR scan-lock animation, Wormhole disclaimer + Back guard, Terms & Privacy Policy |
+| **[`v1.0.11`](https://github.com/SenseiRyuu/SenseiShare/releases/tag/v1.0.11)** | Fixed Wormhole stuck on `WAIT` by rendering `IncomingRequestSheet` above `TransferProgressOverlay` |
+| **[`v1.0.10`](https://github.com/SenseiRyuu/SenseiShare/releases/tag/v1.0.10)** | Dual-broker encrypted signaling (EMQX + HiveMQ), ICE candidate buffering & full SDP embedding |
+| **[`v1.0.9`](https://github.com/SenseiRyuu/SenseiShare/releases/tag/v1.0.9)** | Zero-setup Instant Wormhole (MQTT-WSS + AES-256-GCM) + live GitHub Pages Web Receiver |
+| **[`v1.0.8`](https://github.com/SenseiRyuu/SenseiShare/releases/tag/v1.0.8)** | Initial Live P2P Wormhole (WebRTC DataChannel + optional Cloudflare Worker) |
 | **`v1.0.0`–`v1.0.7`** | Hybrid Nearby Engine, Offline Hotspot, custom branded QR, Live Radar, APK picker, `TransferForegroundService`, 64-item thumbnail cache, History redesign |
 
 ---
@@ -255,7 +256,7 @@ The release APK is written to `app/build/outputs/apk/release/app-release.apk`.
 ## 🙏 Credits & Acknowledgments
 
 ### Creator & Maintainer
-- **[XYZ-HUB-TEAM](https://github.com/XYZ-HUB-TEAM)** — Concept, product design, obsidian UI/UX, Android engineering, Wormhole P2P architecture, and browser receiver.
+- **[SenseiRyuu](https://github.com/SenseiRyuu)** — Concept, product design, obsidian UI/UX, Android engineering, Wormhole P2P architecture, and browser receiver.
 
 ### Open-Source Libraries & Infrastructure
 - **[Kotlin](https://kotlinlang.org/) & [Jetpack Compose / AndroidX](https://developer.android.com/compose)** — Core Android app framework, Material 3, CameraX, and smooth animation APIs.

@@ -30,7 +30,7 @@ object MqttSignalCodec {
 
     const val DEFAULT_PRIMARY_BROKER = "wss://broker.emqx.io:8084/mqtt"
     const val DEFAULT_BACKUP_BROKER = "wss://broker.hivemq.com:8884/mqtt"
-    const val DEFAULT_WEB_RECEIVER_URL = "https://xyz-hub-team.github.io/SenseiShare/"
+    const val DEFAULT_WEB_RECEIVER_URL = "https://senseiryuu.github.io/SenseiShare/"
 
     private const val KEY_SALT = "sensei-share-wormhole-v1|"
     private const val TOPIC_SALT = "sensei-share-topic-v1|"

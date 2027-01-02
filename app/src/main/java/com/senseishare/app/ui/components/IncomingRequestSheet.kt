@@ -43,7 +43,8 @@ import com.senseishare.app.theme.SenseiColors
 fun IncomingRequestSheet(
     request: IncomingTransferRequest?,
     onAccept: () -> Unit,
-    onDecline: () -> Unit
+    onDecline: () -> Unit,
+    onBlock: ((String) -> Unit)? = null
 ) {
     AnimatedVisibility(
         visible = request != null,
@@ -191,6 +192,31 @@ fun IncomingRequestSheet(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.4.sp
+                        )
+                    }
+                }
+
+                if (onBlock != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0x1AEF4444))
+                            .border(0.75.dp, Color(0x44EF4444), RoundedCornerShape(12.dp))
+                            .senseiBounceClick { onBlock(req.senderName) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "BLOCK \"${req.senderName.take(22)}\"",
+                            color = Color(0xFFFCA5A5),
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

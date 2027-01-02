@@ -74,4 +74,37 @@ class AppUpdaterTest {
         )
         assertEquals(34000000L, info.expectedSizeBytes)
     }
+
+    @Test
+    fun parsesStaticPagesVersionJsonFallback() {
+        val sample = """
+            {
+              "tagName": "v2.0.0",
+              "versionName": "2.0.0",
+              "versionCode": 17,
+              "title": "Sensei Share v2.0.0",
+              "publishedDate": "2027-01-02",
+              "apkUrl": "https://github.com/XYZ-HUB-TEAM/SenseiShare/raw/main/releases/SenseiShare-v2.0.0.apk",
+              "expectedSizeBytes": 32967335,
+              "releasePageUrl": "https://github.com/XYZ-HUB-TEAM/SenseiShare/releases/tag/v2.0.0",
+              "changelog": [
+                {
+                  "heading": "New in v2.0.0",
+                  "items": [
+                    { "title": "APK Safety Inspector", "detail": "Checks permissions and signatures." }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val info = AppUpdater.parsePagesVersionJson(sample)
+        assertNotNull(info)
+        info!!
+        assertEquals("v2.0.0", info.tagName)
+        assertEquals("2.0.0", info.versionName)
+        assertEquals(32967335L, info.expectedSizeBytes)
+        assertEquals(1, info.changelogSections.size)
+        assertEquals("APK Safety Inspector", info.changelogSections.first().items.first().title)
+    }
 }

@@ -12,8 +12,8 @@ android {
         applicationId = "com.senseishare.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "1.0.15"
+        versionCode = 17
+        versionName = "2.0.0"
 
         val wormholeUrl = (project.findProperty("wormholeUrl") as? String).orEmpty()
             .replace("\\", "\\\\")

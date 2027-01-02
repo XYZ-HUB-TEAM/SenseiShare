@@ -97,8 +97,10 @@ import com.senseishare.app.model.ShareMode
 import com.senseishare.app.model.SharedFileItem
 import com.senseishare.app.model.TransferHistoryRecord
 import com.senseishare.app.model.TransferStatus
+import androidx.core.content.FileProvider
 import com.senseishare.app.network.AppUpdater
 import com.senseishare.app.network.BackgroundPermissionHelper
+import com.senseishare.app.network.BiometricLockHelper
 import com.senseishare.app.network.HybridShareManager
 import com.senseishare.app.network.InstallLaunchResult
 import com.senseishare.app.network.UpdateCheckResult
@@ -107,10 +109,14 @@ import com.senseishare.app.network.WormholeSessionState
 import com.senseishare.app.network.WormholeShareManager
 import com.senseishare.app.theme.SenseiColors
 import com.senseishare.app.theme.SenseiShareTheme
+import com.senseishare.app.ui.components.AppLockOverlay
 import com.senseishare.app.ui.components.AppPickerSheet
+import com.senseishare.app.ui.components.FilePreviewDialog
+import com.senseishare.app.ui.components.FloatingTransferBubble
 import com.senseishare.app.ui.components.IncomingRequestSheet
 import com.senseishare.app.ui.components.LegalSheet
 import com.senseishare.app.ui.components.LegalTab
+import com.senseishare.app.ui.components.PreviewTarget
 import com.senseishare.app.ui.components.SenseiFloatingDock
 import com.senseishare.app.ui.components.SnowParticlesBackground
 import com.senseishare.app.ui.components.TransferProgressOverlay
@@ -215,9 +221,132 @@ private fun SenseiShareRoot(
     var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
     var autoUpdateChecked by remember { mutableStateOf(false) }
 
+    // v2.0.0 UI state: Quick Preview, Floating Transfer Bubble & Optional App Lock
+    var previewTarget by remember { mutableStateOf<PreviewTarget?>(null) }
+    var transferMinimized by remember { mutableStateOf(false) }
+
     var settings by remember { mutableStateOf(store.loadSettings()) }
+    var appLocked by remember { mutableStateOf(settings.appLockEnabled) }
+    var appLockError by remember { mutableStateOf<String?>(null) }
+    var leftAppToLock by remember { mutableStateOf(false) }
     val history = remember { mutableStateListOf<TransferHistoryRecord>().apply { addAll(store.loadHistory()) } }
     val queuedFiles = remember { mutableStateListOf<SharedFileItem>() }
+
+    val triggerUnlock: () -> Unit = {
+        appLockError = null
+        BiometricLockHelper.authenticate(context) { ok, err ->
+            if (ok) {
+                appLocked = false
+                appLockError = null
+            } else {
+                appLockError = err
+            }
+        }
+    }
+
+    val toggleTrustedPeer: (String) -> Unit = { peerName ->
+        val clean = peerName.trim()
+        if (clean.isNotEmpty()) {
+            val existing = settings.trustedPeerNames.firstOrNull { it.equals(clean, ignoreCase = true) }
+            val updatedSet = if (existing != null) {
+                settings.trustedPeerNames - existing
+            } else {
+                settings.trustedPeerNames + clean
+            }
+            val updated = settings.copy(trustedPeerNames = updatedSet)
+            settings = updated
+            store.saveSettings(updated)
+            Toast.makeText(
+                context,
+                if (existing != null) "Removed $clean from Trusted" else "★ $clean added to Trusted (auto-accept on)",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    var showWhatsNewBanner by remember {
+        val lastSeen = store.getLastSeenVersionCode()
+        val upgraded = lastSeen in 1 until BuildConfig.VERSION_CODE
+        if (lastSeen != BuildConfig.VERSION_CODE) {
+            store.setLastSeenVersionCode(BuildConfig.VERSION_CODE)
+        }
+        mutableStateOf(upgraded)
+    }
+
+    val blockPeer: (String) -> Unit = { peerName ->
+        val clean = peerName.trim()
+        if (clean.isNotEmpty()) {
+            val updated = settings.copy(
+                blockedPeerNames = settings.blockedPeerNames + clean,
+                trustedPeerNames = settings.trustedPeerNames.filterNot { it.equals(clean, ignoreCase = true) }.toSet()
+            )
+            settings = updated
+            store.saveSettings(updated)
+            Toast.makeText(context, "Blocked $clean — manage in Settings", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val exportHistoryCsv: (List<TransferHistoryRecord>) -> Unit = { items ->
+        if (items.isEmpty()) {
+            Toast.makeText(context, "No history records to export", Toast.LENGTH_SHORT).show()
+        } else {
+            try {
+                val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+                val csvFile = File(dir, "SenseiShare_History.csv")
+                val esc: (String) -> String = { s -> "\"${s.replace("\"", "\"\"")}\"" }
+                val sb = StringBuilder("File Name,Size Bytes,MIME Type,Peer,Direction,Mode,Status,Timestamp\n")
+                items.forEach { r ->
+                    sb.append(esc(r.fileName)).append(',')
+                        .append(r.sizeBytes).append(',')
+                        .append(esc(r.mimeType)).append(',')
+                        .append(esc(r.peerName)).append(',')
+                        .append(r.direction.name).append(',')
+                        .append(r.mode.name).append(',')
+                        .append(r.status.name).append(',')
+                        .append(r.timestampMs).append('\n')
+                }
+                csvFile.writeText(sb.toString(), Charsets.UTF_8)
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", csvFile)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/csv"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "Sensei Share Transfer History")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(shareIntent, "Export Transfer History CSV"))
+            } catch (e: Exception) {
+                Toast.makeText(context, "Export failed: ${e.message ?: "error"}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val batchShareHistory: (List<TransferHistoryRecord>) -> Unit = { items ->
+        val uris = ArrayList(items.mapNotNull { it.localUriString }.mapNotNull {
+            try { Uri.parse(it) } catch (_: Exception) { null }
+        })
+        if (uris.isEmpty()) {
+            Toast.makeText(context, "Selected files are no longer available", Toast.LENGTH_SHORT).show()
+        } else {
+            try {
+                val intent = if (uris.size == 1) {
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "*/*"
+                        putExtra(Intent.EXTRA_STREAM, uris.first())
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                } else {
+                    Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                        type = "*/*"
+                        putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }
+                context.startActivity(Intent.createChooser(intent, "Share ${uris.size} file${if (uris.size == 1) "" else "s"}"))
+            } catch (_: Exception) {
+                Toast.makeText(context, "No app available to share files", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     var cameraGranted by remember {
         mutableStateOf(
@@ -264,10 +393,17 @@ private fun SenseiShareRoot(
         }
     }
 
-    DisposableEffect(lifecycleOwner, showSplash) {
+    DisposableEffect(lifecycleOwner, showSplash, settings.appLockEnabled) {
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && settings.appLockEnabled && !showSplash) {
+                leftAppToLock = true
+            }
             if (event == Lifecycle.Event.ON_RESUME) {
                 backgroundAllowed = BackgroundPermissionHelper.isIgnoringBatteryOptimizations(context)
+                if (leftAppToLock && settings.appLockEnabled) {
+                    leftAppToLock = false
+                    appLocked = true
+                }
                 if (updateDialogState is UpdateDialogState.NeedsInstallPermission &&
                     downloadedApkFile?.exists() == true &&
                     AppUpdater.canRequestPackageInstalls(context)
@@ -283,6 +419,12 @@ private fun SenseiShareRoot(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(showSplash, appLocked) {
+        if (!showSplash && appLocked && settings.appLockEnabled) {
+            triggerUnlock()
         }
     }
 
@@ -496,6 +638,10 @@ private fun SenseiShareRoot(
     }
 
     val peers by engine.peers.collectAsState()
+    val visiblePeers = remember(peers, settings.blockedPeerNames) {
+        if (settings.blockedPeerNames.isEmpty()) peers
+        else peers.filterNot { p -> settings.blockedPeerNames.any { b -> b.equals(p.name, ignoreCase = true) } }
+    }
     val isScanning by engine.isScanning.collectAsState()
     val isSubnetProbing by engine.isSubnetProbing.collectAsState()
     val activeMode by engine.activeMode.collectAsState()
@@ -573,19 +719,25 @@ private fun SenseiShareRoot(
         }
     }
 
-    BackHandler(enabled = !showSplash && showUpdateDialog && updateDialogState !is UpdateDialogState.Downloading) {
+    BackHandler(enabled = !showSplash && appLocked && settings.appLockEnabled) {
+        (context as? Activity)?.moveTaskToBack(true)
+    }
+    BackHandler(enabled = !showSplash && !appLocked && previewTarget != null) {
+        previewTarget = null
+    }
+    BackHandler(enabled = !showSplash && previewTarget == null && showUpdateDialog && updateDialogState !is UpdateDialogState.Downloading) {
         showUpdateDialog = false
     }
-    BackHandler(enabled = !showSplash && !showUpdateDialog && legalTabToShow != null) {
+    BackHandler(enabled = !showSplash && previewTarget == null && !showUpdateDialog && legalTabToShow != null) {
         legalTabToShow = null
     }
-    BackHandler(enabled = !showSplash && !showUpdateDialog && legalTabToShow == null && showSettings) {
+    BackHandler(enabled = !showSplash && previewTarget == null && !showUpdateDialog && legalTabToShow == null && showSettings) {
         showSettings = false
     }
-    BackHandler(enabled = !showSplash && !showUpdateDialog && legalTabToShow == null && !showSettings && showWormholeBackDialog) {
+    BackHandler(enabled = !showSplash && previewTarget == null && !showUpdateDialog && legalTabToShow == null && !showSettings && showWormholeBackDialog) {
         showWormholeBackDialog = false
     }
-    BackHandler(enabled = !showSplash && !showUpdateDialog && legalTabToShow == null && !showSettings && !showWormholeBackDialog && wormholeRunning) {
+    BackHandler(enabled = !showSplash && previewTarget == null && !showUpdateDialog && legalTabToShow == null && !showSettings && !showWormholeBackDialog && wormholeRunning) {
         showWormholeBackDialog = true
     }
 
@@ -602,12 +754,16 @@ private fun SenseiShareRoot(
         engine.buildCurrentPayload(queuedFiles.toList())
     }
 
-    val anyModalOpen = !showSplash && (showSettings || legalTabToShow != null || showUpdateDialog || showWormholeBackDialog || showAppPicker)
+    val anyModalOpen = !showSplash && (showSettings || legalTabToShow != null || showUpdateDialog || showWormholeBackDialog || showAppPicker || previewTarget != null)
     val modalBackdropBlur by animateDpAsState(
-        targetValue = if (anyModalOpen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 8.dp else 0.dp,
+        targetValue = if (anyModalOpen && settings.motionBlurEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 8.dp else 0.dp,
         animationSpec = tween(durationMillis = 220, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
         label = "modalBackdropBlur"
     )
+
+    LaunchedEffect(activeTransfer == null) {
+        if (activeTransfer == null) transferMinimized = false
+    }
 
     Box(
         modifier = Modifier
@@ -619,9 +775,10 @@ private fun SenseiShareRoot(
             )
     ) {
         // Persistent parallax white snow drifting behind all tabs & swooshing when switching tabs
-        if (!showSplash) {
+        if (!showSplash && settings.snowMode.flakeCount > 0) {
             SnowParticlesBackground(
                 tabIndex = selectedTab.ordinal,
+                flakeCount = settings.snowMode.flakeCount,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -695,7 +852,7 @@ private fun SenseiShareRoot(
                         EnterExitState.PostExit -> 1.022f
                     }
                 }
-                val useBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && tabBlurRadius > 0.25.dp
+                val useBlur = settings.motionBlurEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && tabBlurRadius > 0.25.dp
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -720,7 +877,8 @@ private fun SenseiShareRoot(
                         hotspotStarting = hotspotStarting,
                         hotspotError = hotspotError,
                         isScanning = isScanning,
-                        peers = peers,
+                        peers = visiblePeers,
+                        trustedPeerNames = settings.trustedPeerNames,
                         queuedCount = queuedFiles.size,
                         recentRecord = history.firstOrNull(),
                         onSendClick = {
@@ -766,6 +924,7 @@ private fun SenseiShareRoot(
                                 engine.sendFilesToPeer(peer, queuedFiles.toList())
                             }
                         },
+                        onToggleTrustedPeer = toggleTrustedPeer,
                         onRefreshRadar = {
                             engine.triggerDiscoveryBurst(queuedFiles.toList())
                         },
@@ -775,7 +934,7 @@ private fun SenseiShareRoot(
 
                     AppTab.SEND -> SendScreen(
                         files = queuedFiles,
-                        peers = peers,
+                        peers = visiblePeers,
                         sharePayload = sharePayload,
                         activeMode = displayMode,
                         hotspotCreds = hotspotCreds,
@@ -784,6 +943,7 @@ private fun SenseiShareRoot(
                         hotspotError = hotspotError,
                         wormholeServerUrl = settings.wormholeServerUrl,
                         wormholeState = wormholeState,
+                        trustedPeerNames = settings.trustedPeerNames,
                         onPickFiles = { docPickerLauncher.launch(arrayOf("*/*")) },
                         onPickMedia = {
                             mediaPickerLauncher.launch(
@@ -794,6 +954,22 @@ private fun SenseiShareRoot(
                         onRemoveFile = { item ->
                             queuedFiles.remove(item)
                             engine.updateSharedQueue(queuedFiles.toList())
+                        },
+                        onReorderFile = { fromIdx, toIdx ->
+                            if (fromIdx in queuedFiles.indices && toIdx in queuedFiles.indices && fromIdx != toIdx) {
+                                val moved = queuedFiles.removeAt(fromIdx)
+                                queuedFiles.add(toIdx, moved)
+                                engine.updateSharedQueue(queuedFiles.toList())
+                            }
+                        },
+                        onPreviewFile = { item ->
+                            previewTarget = PreviewTarget(
+                                name = item.name,
+                                sizeBytes = item.sizeBytes,
+                                mimeType = item.mimeType,
+                                uriString = item.uriString,
+                                subtitle = "Queued"
+                            )
                         },
                         onClearQueue = {
                             queuedFiles.clear()
@@ -834,6 +1010,7 @@ private fun SenseiShareRoot(
                         onSendToPeer = { peer ->
                             engine.sendFilesToPeer(peer, queuedFiles.toList())
                         },
+                        onToggleTrustedPeer = toggleTrustedPeer,
                         onShowToast = { msg ->
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         }
@@ -842,13 +1019,14 @@ private fun SenseiShareRoot(
                     AppTab.RECEIVE -> ReceiveScreen(
                         deviceName = settings.deviceName,
                         cameraPermissionGranted = cameraGranted,
-                        peers = peers,
+                        peers = visiblePeers,
                         wifiConnected = wifiConnected,
                         hotspotActive = hotspotCreds != null || externalHotspot,
                         isSubnetProbing = isSubnetProbing,
                         scanPaused = activeTransfer != null,
                         scannerResetKey = scannerResetKey,
                         wormholeServerUrl = settings.wormholeServerUrl,
+                        trustedPeerNames = settings.trustedPeerNames,
                         onRequestCameraPermission = {
                             cameraPermLauncher.launch(Manifest.permission.CAMERA)
                         },
@@ -878,6 +1056,7 @@ private fun SenseiShareRoot(
                                 engine.sendFilesToPeer(peer, queuedFiles.toList())
                             }
                         },
+                        onToggleTrustedPeer = toggleTrustedPeer,
                         onRefreshRadar = {
                             engine.triggerDiscoveryBurst(queuedFiles.toList())
                         },
@@ -889,21 +1068,15 @@ private fun SenseiShareRoot(
 
                     AppTab.HISTORY -> HistoryScreen(
                         records = history,
-                        onOpenRecord = { rec ->
-                            val uriStr = rec.localUriString
-                            if (uriStr != null) {
-                                try {
-                                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                                        setDataAndType(Uri.parse(uriStr), rec.mimeType.ifBlank { "*/*" })
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
-                                    context.startActivity(viewIntent)
-                                } catch (_: Exception) {
-                                    Toast.makeText(context, "No app available to open ${rec.fileName}", Toast.LENGTH_SHORT).show()
-                                }
-                            } else {
-                                Toast.makeText(context, "File unavailable", Toast.LENGTH_SHORT).show()
-                            }
+                        onOpenRecord = openTransferRecord,
+                        onPreviewRecord = { rec ->
+                            previewTarget = PreviewTarget(
+                                name = rec.fileName,
+                                sizeBytes = rec.sizeBytes,
+                                mimeType = rec.mimeType,
+                                uriString = rec.localUriString,
+                                subtitle = rec.peerName
+                            )
                         },
                         onResendRecord = { rec ->
                             val uriStr = rec.localUriString
@@ -927,6 +1100,38 @@ private fun SenseiShareRoot(
                             history.remove(rec)
                             store.saveHistory(history.toList())
                         },
+                        onBatchResend = { items ->
+                            var added = 0
+                            items.forEach { rec ->
+                                val uriStr = rec.localUriString ?: return@forEach
+                                if (queuedFiles.none { it.uriString == uriStr }) {
+                                    queuedFiles.add(
+                                        SharedFileItem(
+                                            uriString = uriStr,
+                                            name = rec.fileName,
+                                            sizeBytes = rec.sizeBytes,
+                                            mimeType = rec.mimeType
+                                        )
+                                    )
+                                    added++
+                                }
+                            }
+                            if (added > 0) {
+                                engine.startDiscoveryAndServer(queuedFiles.toList())
+                                selectedTab = AppTab.SEND
+                                Toast.makeText(context, "Queued $added file${if (added == 1) "" else "s"}", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "Selected files unavailable to resend", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onBatchShare = batchShareHistory,
+                        onBatchDelete = { items ->
+                            val ids = items.map { it.id }.toSet()
+                            history.removeAll { it.id in ids }
+                            store.saveHistory(history.toList())
+                            Toast.makeText(context, "Removed ${items.size} item${if (items.size == 1) "" else "s"}", Toast.LENGTH_SHORT).show()
+                        },
+                        onExportCsv = exportHistoryCsv,
                         onClearHistory = {
                             history.clear()
                             store.saveHistory(emptyList())
@@ -943,6 +1148,28 @@ private fun SenseiShareRoot(
                 }
                 }
             }
+
+            // Floating Transfer Progress Bubble when minimized (#38)
+            FloatingTransferBubble(
+                progress = activeTransfer,
+                visible = transferMinimized && activeTransfer != null && incomingReq == null,
+                onExpand = { transferMinimized = false },
+                onDismissOrCancel = {
+                    val isDone = activeTransfer?.let {
+                        it.status != TransferStatus.ACTIVE && it.status != TransferStatus.CONNECTING
+                    } ?: true
+                    transferMinimized = false
+                    if (isDone) {
+                        if (wormholeTransfer != null) wormhole.dismissTransferOverlay() else engine.dismissTransferOverlay()
+                    } else {
+                        if (wormholeTransfer != null) wormhole.cancelActiveTransfer() else engine.cancelActiveTransfer()
+                    }
+                    scannerResetKey++
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 86.dp)
+            )
 
             // Floating Glass Dock Navigation
             SenseiFloatingDock(
@@ -983,13 +1210,57 @@ private fun SenseiShareRoot(
                     )
                 }
             }
+
+            // One-time post-upgrade banner (#26)
+            AnimatedVisibility(
+                visible = !showSplash && !appLocked && showWhatsNewBanner && statusBanner.isNullOrBlank(),
+                enter = fadeIn() + slideInVertically { -it },
+                exit = fadeOut() + slideOutVertically { -it },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp, start = 20.dp, end = 20.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFF141B17))
+                        .border(1.dp, SenseiColors.StatusReady.copy(alpha = 0.55f), RoundedCornerShape(50))
+                        .padding(start = 16.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Updated to v${BuildConfig.VERSION_NAME}!",
+                        color = SenseiColors.StatusReady,
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(SenseiColors.StatusReady)
+                            .senseiBounceClick { showWhatsNewBanner = false }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "NICE",
+                            color = SenseiColors.Obsidian,
+                            fontSize = 9.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
         }
 
         // Modals & Overlays (IncomingRequestSheet MUST render above TransferProgressOverlay so Accept/Decline is never hidden behind WAIT!)
         if (!showSplash) {
             TransferProgressOverlay(
-                progress = if (incomingReq != null) null else activeTransfer,
+                progress = if (incomingReq != null || transferMinimized) null else activeTransfer,
                 onCancel = {
+                    transferMinimized = false
                     if (wormholeTransfer != null) {
                         wormhole.cancelActiveTransfer()
                     } else {
@@ -998,6 +1269,7 @@ private fun SenseiShareRoot(
                     scannerResetKey++
                 },
                 onDismiss = {
+                    transferMinimized = false
                     if (wormholeTransfer != null) {
                         wormhole.dismissTransferOverlay()
                     } else {
@@ -1008,6 +1280,7 @@ private fun SenseiShareRoot(
                 onOpenWifiSettings = openWifiSettings,
                 onOpenFile = openTransferRecord,
                 onViewHistory = {
+                    transferMinimized = false
                     if (wormholeTransfer != null) {
                         wormhole.dismissTransferOverlay()
                     } else {
@@ -1017,7 +1290,8 @@ private fun SenseiShareRoot(
                     scannerResetKey++
                 },
                 backgroundAllowed = backgroundAllowed,
-                onRunInBackground = if (wormholeTransfer != null) runWormholeInBackground else null
+                onRunInBackground = if (wormholeTransfer != null) runWormholeInBackground else null,
+                onMinimize = { transferMinimized = true }
             )
 
             IncomingRequestSheet(
@@ -1035,6 +1309,14 @@ private fun SenseiShareRoot(
                     } else {
                         engine.respondToIncomingRequest(false)
                     }
+                },
+                onBlock = { sender ->
+                    blockPeer(sender)
+                    if (wormholeIncomingReq != null) {
+                        wormhole.respondToIncomingRequest(false)
+                    } else {
+                        engine.respondToIncomingRequest(false)
+                    }
                 }
             )
 
@@ -1042,8 +1324,28 @@ private fun SenseiShareRoot(
                 visible = showSettings,
                 settings = settings,
                 onSave = { updated: AppSettings ->
-                    settings = updated
-                    store.saveSettings(updated)
+                    val validated = if (updated.appLockEnabled && !BiometricLockHelper.isDeviceLockAvailable(context)) {
+                        Toast.makeText(
+                            context,
+                            "Set a screen lock (PIN, pattern, or fingerprint) in Android Settings first",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        updated.copy(appLockEnabled = false)
+                    } else {
+                        updated
+                    }
+                    if (!validated.appLockEnabled) {
+                        appLocked = false
+                        appLockError = null
+                        leftAppToLock = false
+                    } else if (!settings.appLockEnabled && validated.appLockEnabled) {
+                        // Keep the user unlocked during this session; lock on next launch or background return
+                        appLocked = false
+                        appLockError = null
+                        leftAppToLock = false
+                    }
+                    settings = validated
+                    store.saveSettings(validated)
                     wormhole.clearSessionError()
                 },
                 onTestWormholeServer = { url -> wormhole.testServer(url) },
@@ -1128,6 +1430,47 @@ private fun SenseiShareRoot(
                     }
                 },
                 onDismiss = { showAppPicker = false }
+            )
+
+            FilePreviewDialog(
+                target = previewTarget,
+                onOpenExternal = { item ->
+                    val uriStr = item.uriString
+                    if (uriStr != null) {
+                        try {
+                            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(Uri.parse(uriStr), item.mimeType.ifBlank { "*/*" })
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(viewIntent)
+                        } catch (_: Exception) {
+                            Toast.makeText(context, "No app available to open ${item.name}", Toast.LENGTH_SHORT).show()
+                        }
+                    } else {
+                        Toast.makeText(context, "File unavailable", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onResend = { item ->
+                    val uriStr = item.uriString
+                    if (uriStr != null) {
+                        if (queuedFiles.none { it.uriString == uriStr }) {
+                            queuedFiles.add(
+                                SharedFileItem(
+                                    uriString = uriStr,
+                                    name = item.name,
+                                    sizeBytes = item.sizeBytes,
+                                    mimeType = item.mimeType
+                                )
+                            )
+                        }
+                        engine.startDiscoveryAndServer(queuedFiles.toList())
+                        selectedTab = AppTab.SEND
+                        previewTarget = null
+                    } else {
+                        Toast.makeText(context, "Original file unavailable", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onDismiss = { previewTarget = null }
             )
 
             // Back-press confirmation when Wormhole is waiting or transferring
@@ -1275,6 +1618,13 @@ private fun SenseiShareRoot(
                     }
                 }
             }
+
+            // Optional App Lock screen sits above every sheet/modal when enabled in Settings
+            AppLockOverlay(
+                visible = appLocked && settings.appLockEnabled,
+                errorMessage = appLockError,
+                onUnlockClick = triggerUnlock
+            )
         }
 
         // 3D Portal Splash Layer sits on top and blasts open to reveal the synchronized Main Page underneath

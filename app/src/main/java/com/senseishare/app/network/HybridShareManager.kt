@@ -149,6 +149,9 @@ class HybridShareManager(
         scope = scope,
         deviceNameProvider = { settingsProvider().deviceName },
         autoAcceptProvider = { settingsProvider().autoAcceptSameWifi },
+        isBlockedPeer = { sender ->
+            settingsProvider().blockedPeerNames.any { it.equals(sender, ignoreCase = true) }
+        },
         deviceIdProvider = { deviceId },
         onTransferProgress = { sent, peerName, fileName, idx, total, done, size, bps ->
             updateProgress(
@@ -192,8 +195,20 @@ class HybridShareManager(
             }
         },
         onIncomingRequest = { req, deferred ->
-            pendingIncomingDecision = deferred
-            _incomingRequest.value = req
+            val cur = settingsProvider()
+            val blocked = cur.blockedPeerNames.any { it.equals(req.senderName, ignoreCase = true) }
+            val trusted = cur.trustedPeerNames.any { it.equals(req.senderName, ignoreCase = true) }
+            when {
+                blocked -> deferred.complete(false)
+                trusted -> {
+                    deferred.complete(true)
+                    _statusBanner.value = "Auto-accepted from trusted device ${req.senderName}"
+                }
+                else -> {
+                    pendingIncomingDecision = deferred
+                    _incomingRequest.value = req
+                }
+            }
         },
         isCancelledCheck = { transferCancelled }
     )

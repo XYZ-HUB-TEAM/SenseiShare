@@ -68,11 +68,13 @@ fun ReceiveScreen(
     scanPaused: Boolean = false,
     scannerResetKey: Int = 0,
     wormholeServerUrl: String = "",
+    trustedPeerNames: Set<String> = emptySet(),
     onRequestCameraPermission: () -> Unit,
     onPayloadScanned: (SharePayload) -> Unit,
     onWifiQrScanned: (HotspotCredentials) -> Unit,
     onWormholeJoin: (com.senseishare.app.network.WormholeTarget) -> Unit = {},
     onPeerTap: (NearbyPeer) -> Unit = {},
+    onToggleTrustedPeer: (String) -> Unit = {},
     onRefreshRadar: () -> Unit = {},
     onOpenWifiSettings: () -> Unit = {},
     onShowMessage: (String) -> Unit
@@ -345,13 +347,23 @@ fun ReceiveScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                peers.forEach { peer ->
+                                val sortedPeers = remember(peers, trustedPeerNames) {
+                                    peers.sortedByDescending { p ->
+                                        trustedPeerNames.any { it.equals(p.name, ignoreCase = true) }
+                                    }
+                                }
+                                sortedPeers.forEach { peer ->
+                                    val isTrusted = trustedPeerNames.any { it.equals(peer.name, ignoreCase = true) }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(Color(0xFF16161C))
-                                            .border(0.75.dp, Color(0x1EFFFFFF), RoundedCornerShape(14.dp))
+                                            .border(
+                                                0.75.dp,
+                                                if (isTrusted) SenseiColors.StatusReady.copy(alpha = 0.45f) else Color(0x1EFFFFFF),
+                                                RoundedCornerShape(14.dp)
+                                            )
                                             .senseiBounceClick { onPeerTap(peer) }
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -383,14 +395,30 @@ fun ReceiveScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = "${peer.host} • ${if (peer.mode == ShareMode.HOTSPOT) "Hotspot" else "Wi-Fi"}",
+                                                text = (if (isTrusted) "★ Trusted • " else "") +
+                                                    "${peer.host} • ${if (peer.mode == ShareMode.HOTSPOT) "Hotspot" else "Wi-Fi"}",
                                                 fontFamily = SenseiFontFamily,
-                                                color = SenseiColors.Pewter,
+                                                color = if (isTrusted) SenseiColors.StatusReady else SenseiColors.Pewter,
                                                 fontSize = 10.5.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isTrusted) SenseiColors.StatusReady.copy(alpha = 0.16f) else Color(0xFF1F1F28))
+                                                .senseiBounceClick { onToggleTrustedPeer(peer.name) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = if (isTrusted) "★" else "☆",
+                                                color = if (isTrusted) SenseiColors.StatusReady else SenseiColors.Ash,
+                                                fontSize = 14.sp
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(50))

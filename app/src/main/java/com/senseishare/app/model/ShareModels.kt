@@ -375,11 +375,22 @@ data class TransferHistoryRecord(
     }
 }
 
+enum class SnowMode(val label: String, val flakeCount: Int) {
+    OFF("Off", 0),
+    CALM("Calm", 44),
+    HEAVY("Heavy", 88)
+}
+
 data class AppSettings(
     val deviceName: String,
     val autoAcceptSameWifi: Boolean = false,
     val autoFallbackHotspot: Boolean = true,
     val hapticFeedback: Boolean = true,
     val replaySplashOnLaunch: Boolean = true,
-    val wormholeServerUrl: String = ""
+    val wormholeServerUrl: String = "",
+    val appLockEnabled: Boolean = false,
+    val snowMode: SnowMode = SnowMode.CALM,
+    val motionBlurEnabled: Boolean = true,
+    val trustedPeerNames: Set<String> = emptySet(),
+    val blockedPeerNames: Set<String> = emptySet()
 )

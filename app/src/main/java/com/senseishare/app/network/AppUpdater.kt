@@ -58,9 +58,10 @@ enum class InstallLaunchResult {
  * streaming OkHttp APK downloader, and Android FileProvider installer flow.
  */
 object AppUpdater {
-    const val REPO_OWNER = "XYZ-HUB-TEAM"
+    const val REPO_OWNER = "SenseiRyuu"
     const val REPO_NAME = "SenseiShare"
     private const val LATEST_API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
+    private const val PAGES_VERSION_URL = "https://senseiryuu.github.io/$REPO_NAME/version.json"
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -72,6 +73,7 @@ object AppUpdater {
     }
 
     suspend fun checkForUpdate(currentVersion: String): UpdateCheckResult = withContext(Dispatchers.IO) {
+        var primaryError: String? = null
         try {
             val req = Request.Builder()
                 .url(LATEST_API_URL)
@@ -80,16 +82,46 @@ object AppUpdater {
                 .build()
 
             httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val raw = resp.body?.string().orEmpty()
+                    val info = if (raw.isNotBlank()) parseReleaseJson(raw) else null
+                    if (info != null) {
+                        return@withContext if (isNewerVersion(currentVersion, info.tagName)) {
+                            UpdateCheckResult.Available(info)
+                        } else {
+                            UpdateCheckResult.UpToDate(currentVersion)
+                        }
+                    } else {
+                        primaryError = "No valid release found"
+                    }
+                } else {
+                    primaryError = "GitHub returned HTTP ${resp.code}"
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            primaryError = e.message?.take(90) ?: "GitHub API unreachable"
+        }
+
+        // Fallback to zero-rate-limit static version.json hosted on GitHub Pages
+        try {
+            val fallbackReq = Request.Builder()
+                .url(PAGES_VERSION_URL)
+                .header("Accept", "application/json")
+                .header("User-Agent", "SenseiShare/$currentVersion")
+                .build()
+
+            httpClient.newCall(fallbackReq).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    return@withContext UpdateCheckResult.Error("GitHub returned HTTP ${resp.code}")
+                    return@withContext UpdateCheckResult.Error(primaryError ?: "Update server HTTP ${resp.code}")
                 }
                 val raw = resp.body?.string().orEmpty()
-                if (raw.isBlank()) {
-                    return@withContext UpdateCheckResult.Error("Empty release response")
+                val info = if (raw.isNotBlank()) parsePagesVersionJson(raw) else null
+                if (info == null) {
+                    return@withContext UpdateCheckResult.Error(primaryError ?: "Invalid version manifest")
                 }
-                val info = parseReleaseJson(raw)
-                    ?: return@withContext UpdateCheckResult.Error("No valid release found")
-                if (isNewerVersion(currentVersion, info.tagName)) {
+                return@withContext if (isNewerVersion(currentVersion, info.tagName)) {
                     UpdateCheckResult.Available(info)
                 } else {
                     UpdateCheckResult.UpToDate(currentVersion)
@@ -97,8 +129,8 @@ object AppUpdater {
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            UpdateCheckResult.Error(e.message?.take(90) ?: "Unable to check for updates")
+        } catch (_: Exception) {
+            UpdateCheckResult.Error(primaryError ?: "Unable to check for updates")
         }
     }
 
@@ -271,6 +303,67 @@ object AppUpdater {
                 publishedDate = publishedDate,
                 changelogSections = parseChangelog(body),
                 releasePageUrl = htmlUrl
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Parses the static zero-rate-limit `docs/version.json` manifest hosted on GitHub Pages.
+     */
+    fun parsePagesVersionJson(rawJson: String): UpdateReleaseInfo? {
+        return try {
+            val obj = JSONObject(rawJson)
+            if (obj.has("tag_name")) {
+                return parseReleaseJson(rawJson)
+            }
+            val rawTag = obj.optString("tagName").trim()
+            val rawVer = obj.optString("versionName").trim()
+            val tag = rawTag.ifBlank { if (rawVer.isNotBlank()) "v$rawVer" else "" }
+            if (tag.isBlank()) return null
+            val versionName = rawVer.ifBlank { tag.removePrefix("v").removePrefix("V").trim() }
+            val title = obj.optString("title").trim().ifBlank { "Sensei Share $tag" }
+            val apkUrl = obj.optString("apkUrl").trim().ifBlank {
+                "https://github.com/$REPO_OWNER/$REPO_NAME/raw/main/releases/SenseiShare-$tag.apk"
+            }
+            val expectedSize = obj.optLong("expectedSizeBytes", 0L)
+            val publishedDate = obj.optString("publishedDate").trim()
+            val releasePageUrl = obj.optString("releasePageUrl").trim().ifBlank {
+                "https://github.com/$REPO_OWNER/$REPO_NAME/releases/tag/$tag"
+            }
+
+            val sections = mutableListOf<ChangelogSection>()
+            val changelogArr = obj.optJSONArray("changelog")
+            if (changelogArr != null) {
+                for (i in 0 until changelogArr.length()) {
+                    val secObj = changelogArr.optJSONObject(i) ?: continue
+                    val heading = secObj.optString("heading").trim().ifBlank { "Highlights" }
+                    val itemsArr = secObj.optJSONArray("items") ?: continue
+                    val items = mutableListOf<ChangelogItem>()
+                    for (j in 0 until itemsArr.length()) {
+                        val itemObj = itemsArr.optJSONObject(j) ?: continue
+                        val itemTitle = itemObj.optString("title").trim()
+                        val itemDetail = itemObj.optString("detail").trim()
+                        if (itemTitle.isNotBlank() || itemDetail.isNotBlank()) {
+                            items.add(ChangelogItem(title = itemTitle, detail = itemDetail))
+                        }
+                    }
+                    if (items.isNotEmpty()) {
+                        sections.add(ChangelogSection(heading, items))
+                    }
+                }
+            }
+
+            UpdateReleaseInfo(
+                tagName = tag,
+                versionName = versionName,
+                title = title,
+                apkUrl = apkUrl,
+                expectedSizeBytes = expectedSize,
+                publishedDate = publishedDate,
+                changelogSections = sections,
+                releasePageUrl = releasePageUrl
             )
         } catch (_: Exception) {
             null

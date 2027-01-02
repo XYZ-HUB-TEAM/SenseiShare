@@ -43,6 +43,7 @@ fun SnowParticlesBackground(
     modifier: Modifier = Modifier,
     flakeCount: Int = 46
 ) {
+    if (flakeCount <= 0) return
     val flakes = remember(flakeCount) {
         val rng = Random(20270102)
         List(flakeCount) { idx ->
