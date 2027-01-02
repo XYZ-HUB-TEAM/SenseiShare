@@ -120,7 +120,7 @@ sequenceDiagram
     R->>R: Decrypt, create WebRTC Answer & gather full ICE candidates
     R->>B: Publish encrypted ANSWER
     B-->>S: Encrypted ANSWER
-    S<-->>R: Direct P2P WebRTC DataChannel (DTLS/SCTP)
+    S<<->>R: Direct P2P WebRTC DataChannel (DTLS/SCTP)
     S->>R: JSON Manifest (receiver taps ACCEPT)
     S->>R: Binary file chunks + live CRC32 check
     R->>R: Save to Downloads/SenseiShare (or browser download)
