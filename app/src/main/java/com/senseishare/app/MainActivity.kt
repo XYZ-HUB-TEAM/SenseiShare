@@ -19,10 +19,19 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDp
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -62,6 +71,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -85,8 +96,12 @@ import com.senseishare.app.model.ShareMode
 import com.senseishare.app.model.SharedFileItem
 import com.senseishare.app.model.TransferHistoryRecord
 import com.senseishare.app.model.TransferStatus
+import com.senseishare.app.network.AppUpdater
 import com.senseishare.app.network.BackgroundPermissionHelper
 import com.senseishare.app.network.HybridShareManager
+import com.senseishare.app.network.InstallLaunchResult
+import com.senseishare.app.network.UpdateCheckResult
+import com.senseishare.app.network.UpdateReleaseInfo
 import com.senseishare.app.network.WormholeSessionState
 import com.senseishare.app.network.WormholeShareManager
 import com.senseishare.app.theme.SenseiColors
@@ -97,6 +112,8 @@ import com.senseishare.app.ui.components.LegalSheet
 import com.senseishare.app.ui.components.LegalTab
 import com.senseishare.app.ui.components.SenseiFloatingDock
 import com.senseishare.app.ui.components.TransferProgressOverlay
+import com.senseishare.app.ui.components.UpdateDialog
+import com.senseishare.app.ui.components.UpdateDialogState
 import com.senseishare.app.ui.components.senseiBounceClick
 import com.senseishare.app.ui.screens.HistoryScreen
 import com.senseishare.app.ui.screens.HomeScreen
@@ -104,7 +121,11 @@ import com.senseishare.app.ui.screens.ReceiveScreen
 import com.senseishare.app.ui.screens.SendScreen
 import com.senseishare.app.ui.screens.SenseiSplashScreen
 import com.senseishare.app.ui.screens.SettingsSheet
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -182,6 +203,16 @@ private fun SenseiShareRoot(
     var wormholeSelected by remember { mutableStateOf(false) }
     var scannerResetKey by remember { mutableIntStateOf(0) }
 
+    // Auto-updater state
+    var updateInfo by remember { mutableStateOf<UpdateReleaseInfo?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var updateDialogState by remember { mutableStateOf<UpdateDialogState>(UpdateDialogState.Idle) }
+    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateStatusText by remember { mutableStateOf<String?>(null) }
+    var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
+    var autoUpdateChecked by remember { mutableStateOf(false) }
+
     var settings by remember { mutableStateOf(store.loadSettings()) }
     val history = remember { mutableStateListOf<TransferHistoryRecord>().apply { addAll(store.loadHistory()) } }
     val queuedFiles = remember { mutableStateListOf<SharedFileItem>() }
@@ -235,6 +266,12 @@ private fun SenseiShareRoot(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 backgroundAllowed = BackgroundPermissionHelper.isIgnoringBatteryOptimizations(context)
+                if (updateDialogState is UpdateDialogState.NeedsInstallPermission &&
+                    downloadedApkFile?.exists() == true &&
+                    AppUpdater.canRequestPackageInstalls(context)
+                ) {
+                    updateDialogState = UpdateDialogState.ReadyToInstall
+                }
                 if (!showSplash) {
                     engine.refreshNetworkState()
                     engine.triggerDiscoveryBurst(queuedFiles.toList())
@@ -244,6 +281,81 @@ private fun SenseiShareRoot(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val runUpdateCheck: (Boolean) -> Unit = { manual ->
+        if (!checkingUpdate) {
+            checkingUpdate = true
+            if (manual) updateStatusText = "Checking GitHub Releases…"
+            scope.launch {
+                val res = AppUpdater.checkForUpdate(BuildConfig.VERSION_NAME)
+                checkingUpdate = false
+                store.setLastUpdateCheckMs(System.currentTimeMillis())
+                when (res) {
+                    is UpdateCheckResult.Available -> {
+                        updateInfo = res.info
+                        updateStatusText = "Update available: v${res.info.versionName}"
+                        val skipped = store.getSkippedUpdateTag()
+                        if (manual || skipped != res.info.tagName) {
+                            showSettings = false
+                            updateDialogState = UpdateDialogState.Idle
+                            downloadedApkFile = null
+                            showUpdateDialog = true
+                        }
+                    }
+                    is UpdateCheckResult.UpToDate -> {
+                        updateStatusText = "Up to date (v${res.currentVersion})"
+                        if (manual) {
+                            Toast.makeText(context, "You're on the latest version (v${res.currentVersion})", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    is UpdateCheckResult.Error -> {
+                        updateStatusText = "Installed: v${BuildConfig.VERSION_NAME}"
+                        if (manual) {
+                            Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val startUpdateDownload: () -> Unit = {
+        val info = updateInfo
+        if (info != null) {
+            updateDownloadJob?.cancel()
+            updateDialogState = UpdateDialogState.Downloading(0L, info.expectedSizeBytes, 0L)
+            updateDownloadJob = scope.launch {
+                try {
+                    val file = AppUpdater.downloadApk(context, info) { dl, total, speed ->
+                        updateDialogState = UpdateDialogState.Downloading(dl, total, speed)
+                    }
+                    downloadedApkFile = file
+                    val launchRes = AppUpdater.installApk(context, file)
+                    updateDialogState = when (launchRes) {
+                        InstallLaunchResult.LAUNCHED -> UpdateDialogState.ReadyToInstall
+                        InstallLaunchResult.NEEDS_PERMISSION -> UpdateDialogState.NeedsInstallPermission
+                        InstallLaunchResult.FAILED -> UpdateDialogState.Failed("Could not launch Android installer")
+                    }
+                } catch (e: CancellationException) {
+                    updateDialogState = UpdateDialogState.Idle
+                } catch (e: Exception) {
+                    updateDialogState = UpdateDialogState.Failed(e.message ?: "Download failed — check your connection")
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(showSplash) {
+        if (!showSplash && !autoUpdateChecked) {
+            autoUpdateChecked = true
+            delay(1800L)
+            val elapsed = System.currentTimeMillis() - store.getLastUpdateCheckMs()
+            // Gentle auto-check at most once every 2 hours (manual CHECK in Settings always works immediately)
+            if (elapsed > 2 * 60 * 60 * 1000L) {
+                runUpdateCheck(false)
+            }
         }
     }
 
@@ -459,16 +571,19 @@ private fun SenseiShareRoot(
         }
     }
 
-    BackHandler(enabled = !showSplash && legalTabToShow != null) {
+    BackHandler(enabled = !showSplash && showUpdateDialog && updateDialogState !is UpdateDialogState.Downloading) {
+        showUpdateDialog = false
+    }
+    BackHandler(enabled = !showSplash && !showUpdateDialog && legalTabToShow != null) {
         legalTabToShow = null
     }
-    BackHandler(enabled = !showSplash && legalTabToShow == null && showSettings) {
+    BackHandler(enabled = !showSplash && !showUpdateDialog && legalTabToShow == null && showSettings) {
         showSettings = false
     }
-    BackHandler(enabled = !showSplash && legalTabToShow == null && !showSettings && showWormholeBackDialog) {
+    BackHandler(enabled = !showSplash && !showUpdateDialog && legalTabToShow == null && !showSettings && showWormholeBackDialog) {
         showWormholeBackDialog = false
     }
-    BackHandler(enabled = !showSplash && legalTabToShow == null && !showSettings && !showWormholeBackDialog && wormholeRunning) {
+    BackHandler(enabled = !showSplash && !showUpdateDialog && legalTabToShow == null && !showSettings && !showWormholeBackDialog && wormholeRunning) {
         showWormholeBackDialog = true
     }
 
@@ -485,6 +600,13 @@ private fun SenseiShareRoot(
         engine.buildCurrentPayload(queuedFiles.toList())
     }
 
+    val anyModalOpen = !showSplash && (showSettings || legalTabToShow != null || showUpdateDialog || showWormholeBackDialog || showAppPicker)
+    val modalBackdropBlur by animateDpAsState(
+        targetValue = if (anyModalOpen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 8.dp else 0.dp,
+        animationSpec = tween(durationMillis = 220, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
+        label = "modalBackdropBlur"
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -493,6 +615,13 @@ private fun SenseiShareRoot(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .then(
+                    if (modalBackdropBlur > 0.1.dp) {
+                        Modifier.blur(modalBackdropBlur, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                    } else {
+                        Modifier
+                    }
+                )
                 .graphicsLayer {
                     val revealP = if (showSplash) splashExitProgress.coerceIn(0f, 1f) else 1f
                     val scale = 0.965f + 0.035f * revealP
@@ -504,14 +633,69 @@ private fun SenseiShareRoot(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Ultra-snappy crossfade between tabs (zero dual-screen slide jank)
+            // Directional swoosh + GPU motion blur (Android 12+) & velocity scale smear (all Android versions)
+            val motionCurve = remember { CubicBezierEasing(0.20f, 0.95f, 0.28f, 1f) }
             AnimatedContent(
                 targetState = selectedTab,
                 transitionSpec = {
-                    fadeIn(tween(150)) togetherWith fadeOut(tween(100))
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    val enter = slideInHorizontally(
+                        animationSpec = tween(durationMillis = 270, easing = motionCurve),
+                        initialOffsetX = { fullWidth -> if (forward) (fullWidth * 0.22f).toInt() else -(fullWidth * 0.22f).toInt() }
+                    ) + fadeIn(
+                        animationSpec = tween(durationMillis = 220, easing = motionCurve)
+                    ) + scaleIn(
+                        initialScale = 0.965f,
+                        animationSpec = tween(durationMillis = 270, easing = motionCurve)
+                    )
+                    val exit = slideOutHorizontally(
+                        animationSpec = tween(durationMillis = 210, easing = CubicBezierEasing(0.32f, 0f, 0.67f, 0f)),
+                        targetOffsetX = { fullWidth -> if (forward) -(fullWidth * 0.16f).toInt() else (fullWidth * 0.16f).toInt() }
+                    ) + fadeOut(
+                        animationSpec = tween(durationMillis = 170)
+                    ) + scaleOut(
+                        targetScale = 0.97f,
+                        animationSpec = tween(durationMillis = 200)
+                    )
+                    enter togetherWith exit
                 },
                 label = "tabTransition"
             ) { tab ->
+                val tabBlurRadius by transition.animateDp(
+                    transitionSpec = { tween(durationMillis = 240, easing = motionCurve) },
+                    label = "tabMotionBlur"
+                ) { state ->
+                    when (state) {
+                        EnterExitState.Visible -> 0.dp
+                        EnterExitState.PreEnter -> 12.dp
+                        EnterExitState.PostExit -> 9.dp
+                    }
+                }
+                val tabVelocityStretchX by transition.animateFloat(
+                    transitionSpec = { tween(durationMillis = 240, easing = motionCurve) },
+                    label = "tabVelocityStretch"
+                ) { state ->
+                    when (state) {
+                        EnterExitState.Visible -> 1f
+                        EnterExitState.PreEnter -> 1.032f
+                        EnterExitState.PostExit -> 1.022f
+                    }
+                }
+                val useBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && tabBlurRadius > 0.25.dp
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = tabVelocityStretchX
+                        }
+                        .then(
+                            if (useBlur) {
+                                Modifier.blur(tabBlurRadius, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
                 when (tab) {
                     AppTab.HOME -> HomeScreen(
                         deviceName = settings.deviceName,
@@ -743,6 +927,7 @@ private fun SenseiShareRoot(
                         }
                     )
                 }
+                }
             }
 
             // Floating Glass Dock Navigation
@@ -864,6 +1049,9 @@ private fun SenseiShareRoot(
                 backgroundAllowed = backgroundAllowed,
                 onRequestBackgroundPermission = requestBackgroundPermission,
                 onOpenBatterySettings = { BackgroundPermissionHelper.openBatterySettings(context) },
+                checkingUpdate = checkingUpdate,
+                updateStatusText = updateStatusText,
+                onCheckForUpdates = { runUpdateCheck(true) },
                 onOpenLegal = { tab -> legalTabToShow = tab },
                 onReplaySplash = {
                     splashExitProgress = 0f
@@ -876,6 +1064,38 @@ private fun SenseiShareRoot(
                 visible = legalTabToShow != null,
                 initialTab = legalTabToShow ?: LegalTab.TERMS,
                 onDismiss = { legalTabToShow = null }
+            )
+
+            UpdateDialog(
+                visible = showUpdateDialog,
+                currentVersion = BuildConfig.VERSION_NAME,
+                releaseInfo = updateInfo,
+                state = updateDialogState,
+                onStartDownload = startUpdateDownload,
+                onCancelDownload = {
+                    updateDownloadJob?.cancel()
+                    updateDownloadJob = null
+                    updateDialogState = UpdateDialogState.Idle
+                },
+                onInstallNow = {
+                    val file = downloadedApkFile
+                    if (file != null && file.exists()) {
+                        val res = AppUpdater.installApk(context, file)
+                        updateDialogState = when (res) {
+                            InstallLaunchResult.LAUNCHED -> UpdateDialogState.ReadyToInstall
+                            InstallLaunchResult.NEEDS_PERMISSION -> UpdateDialogState.NeedsInstallPermission
+                            InstallLaunchResult.FAILED -> UpdateDialogState.Failed("Could not launch Android installer")
+                        }
+                    } else {
+                        startUpdateDownload()
+                    }
+                },
+                onSkipVersion = {
+                    updateInfo?.tagName?.let { store.setSkippedUpdateTag(it) }
+                    showUpdateDialog = false
+                    Toast.makeText(context, "Skipped ${updateInfo?.tagName.orEmpty()} — check anytime in Settings", Toast.LENGTH_SHORT).show()
+                },
+                onDismiss = { showUpdateDialog = false }
             )
 
             AppPickerSheet(

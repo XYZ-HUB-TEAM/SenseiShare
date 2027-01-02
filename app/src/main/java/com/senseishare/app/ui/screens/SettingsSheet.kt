@@ -64,6 +64,9 @@ fun SettingsSheet(
     backgroundAllowed: Boolean = false,
     onRequestBackgroundPermission: () -> Unit = {},
     onOpenBatterySettings: () -> Unit = {},
+    checkingUpdate: Boolean = false,
+    updateStatusText: String? = null,
+    onCheckForUpdates: () -> Unit = {},
     onOpenLegal: (LegalTab) -> Unit = {},
     onReplaySplash: () -> Unit,
     onDismiss: () -> Unit
@@ -351,6 +354,63 @@ fun SettingsSheet(
                             Text(
                                 text = if (backgroundAllowed) "BATTERY SETTINGS" else "ALLOW BACKGROUND PERMISSION",
                                 color = if (backgroundAllowed) SenseiColors.Titanium else SenseiColors.Obsidian,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp
+                            )
+                        }
+                    }
+                }
+
+                // Auto Updater check row
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SenseiColors.Graphite)
+                        .border(0.9.dp, SenseiColors.Hairline, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                text = "APP UPDATES",
+                                color = SenseiColors.Pewter,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                                letterSpacing = 1.4.sp
+                            )
+                            Text(
+                                text = updateStatusText ?: "Installed: v${BuildConfig.VERSION_NAME}",
+                                color = if (updateStatusText?.contains("available", ignoreCase = true) == true) {
+                                    SenseiColors.StatusReady
+                                } else {
+                                    SenseiColors.Silver
+                                },
+                                fontSize = 11.5.sp,
+                                maxLines = 1
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF1F1F28))
+                                .border(0.8.dp, SenseiColors.HairlineBright, RoundedCornerShape(10.dp))
+                                .senseiBounceClick {
+                                    if (!checkingUpdate) onCheckForUpdates()
+                                }
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (checkingUpdate) "CHECKING…" else "CHECK",
+                                color = SenseiColors.Titanium,
                                 fontSize = 10.sp,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,

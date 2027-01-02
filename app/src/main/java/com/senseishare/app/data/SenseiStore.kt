@@ -57,6 +57,22 @@ class SenseiStore(context: Context) {
         return created
     }
 
+    fun getSkippedUpdateTag(): String? =
+        prefs.getString(KEY_SKIPPED_UPDATE_TAG, null)?.takeIf { it.isNotBlank() }
+
+    fun setSkippedUpdateTag(tag: String?) {
+        prefs.edit().apply {
+            if (tag.isNullOrBlank()) remove(KEY_SKIPPED_UPDATE_TAG)
+            else putString(KEY_SKIPPED_UPDATE_TAG, tag.trim())
+        }.apply()
+    }
+
+    fun getLastUpdateCheckMs(): Long = prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
+
+    fun setLastUpdateCheckMs(ms: Long) {
+        prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, ms).apply()
+    }
+
     companion object {
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_DEVICE_NAME = "device_name"
@@ -66,6 +82,8 @@ class SenseiStore(context: Context) {
         private const val KEY_REPLAY_SPLASH = "replay_splash"
         private const val KEY_WORMHOLE_URL = "wormhole_server_url"
         private const val KEY_HISTORY = "history_json"
+        private const val KEY_SKIPPED_UPDATE_TAG = "skipped_update_tag"
+        private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
 
         fun buildDefaultDeviceName(): String {
             val model = Build.MODEL?.trim().orEmpty()
